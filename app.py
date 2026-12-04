@@ -18,7 +18,7 @@ from flask_login import (
 )
 from flask_sqlalchemy import SQLAlchemy
 from flask_wtf.csrf import CSRFError, CSRFProtect
-from sqlalchemy import func, inspect, select, text, update
+from sqlalchemy import and_, func, inspect, or_, select, text, update
 from sqlalchemy.exc import IntegrityError
 from werkzeug.security import check_password_hash, generate_password_hash
 
@@ -99,14 +99,19 @@ class Usuario(UserMixin, db.Model):
 
 
 class Producto(db.Model):
+    # AUTOINCREMENT: el número de un producto nunca se vuelve a asignar a otro (en bases nuevas).
+    __table_args__ = {"sqlite_autoincrement": True}
     id = db.Column(db.Integer, primary_key=True)
     nombre = db.Column(db.String(120), nullable=False)
     valor = db.Column(db.Integer, nullable=False)
     descripcion = db.Column(db.Text, nullable=False, default="")
     imagen = db.Column(db.String(255), nullable=True)
     existencias = db.Column(db.Integer, nullable=False, default=0)
+    # False = eliminado del menú. La fila y su historial se conservan para que el inventario y los
+    # pedidos antiguos sigan siendo consistentes (los productos ya no se borran de la base de datos).
+    activo = db.Column(db.Boolean, nullable=False, default=True)
     movimientos = db.relationship(
-        "Movimiento", backref="producto", cascade="all, delete-orphan", order_by="Movimiento.id"
+        "Movimiento", backref="producto", cascade="save-update, merge", order_by="Movimiento.id"
     )
 
     @property
@@ -131,6 +136,7 @@ class Movimiento(db.Model):
     saldo = db.Column(db.Integer, nullable=False)     # existencias después del movimiento
     nota = db.Column(db.String(MAX_NOTA), nullable=False, default="")
     usuario_id = db.Column(db.Integer, db.ForeignKey("usuario.id"), nullable=True)
+    pedido_id = db.Column(db.Integer, nullable=True, index=True)  # pedido que originó una venta o devolución
     creado_en = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc))
     usuario = db.relationship("Usuario")
 
@@ -292,7 +298,16 @@ def migrar_base():
     inspector = inspect(db.engine)
     columnas = {c["name"] for c in inspector.get_columns("usuario")}
     columnas_producto = {c["name"] for c in inspector.get_columns("producto")}
+    columnas_mov = (
+        {c["name"] for c in inspector.get_columns("movimiento_inventario")}
+        if inspector.has_table("movimiento_inventario") else set()
+    )
     with db.engine.begin() as conexion:
+        if "activo" not in columnas_producto:
+            conexion.execute(text("ALTER TABLE producto ADD COLUMN activo INTEGER NOT NULL DEFAULT 1"))
+        if columnas_mov and "pedido_id" not in columnas_mov:
+            conexion.execute(text("ALTER TABLE movimiento_inventario ADD COLUMN pedido_id INTEGER"))
+            conexion.execute(text("CREATE INDEX IF NOT EXISTS ix_movimiento_inventario_pedido_id ON movimiento_inventario (pedido_id)"))
         if "existencias" not in columnas_producto:
             conexion.execute(text("ALTER TABLE producto ADD COLUMN existencias INTEGER NOT NULL DEFAULT 0"))
         if "contacto" not in columnas:
@@ -360,7 +375,7 @@ def detalle_carrito():
     carrito = leer_carrito()
     if not carrito:
         return [], 0, 0
-    productos = {p.id: p for p in Producto.query.filter(Producto.id.in_(list(carrito))).all()}
+    productos = {p.id: p for p in Producto.query.filter(Producto.id.in_(list(carrito)), Producto.activo.is_(True)).all()}
     lineas = [
         {
             "producto": productos[pid],
@@ -390,7 +405,8 @@ def solo_compradores(vista):
     return envoltura
 
 
-def _mover_stock(producto_id, delta, tipo, nota="", usuario_id=None, esperado=None, validar_tope=True):
+def _mover_stock(producto_id, delta, tipo, nota="", usuario_id=None, esperado=None, validar_tope=True,
+                 pedido_id=None, solo_activos=False):
     """Cambia las existencias y deja el movimiento en la sesión, SIN confirmar la transacción.
 
     - Normal: solo se aplica si las existencias resultantes no quedan negativas (ni pasan del tope).
@@ -399,6 +415,8 @@ def _mover_stock(producto_id, delta, tipo, nota="", usuario_id=None, esperado=No
     Devuelve el saldo resultante, o None si no se pudo aplicar.
     """
     condiciones = [Producto.id == producto_id]
+    if solo_activos:
+        condiciones.append(Producto.activo.is_(True))  # no se vende un producto eliminado del menú
     if esperado is not None:
         condiciones.append(Producto.existencias == esperado)
     else:
@@ -416,7 +434,7 @@ def _mover_stock(producto_id, delta, tipo, nota="", usuario_id=None, esperado=No
     saldo = db.session.execute(select(Producto.existencias).where(Producto.id == producto_id)).scalar_one()
     db.session.add(
         Movimiento(producto_id=producto_id, tipo=tipo, cantidad=delta, saldo=saldo,
-                   nota=nota[:MAX_NOTA], usuario_id=usuario_id)
+                   nota=nota[:MAX_NOTA], usuario_id=usuario_id, pedido_id=pedido_id)
     )
     return saldo
 
@@ -452,11 +470,14 @@ def crear_pedido(usuario, lineas, nota, token):
     for linea in sorted(lineas, key=lambda l: l["producto"].id):
         producto, cantidad = linea["producto"], linea["cantidad"]
         producto_id, nombre, valor = producto.id, producto.nombre, producto.valor
-        saldo = _mover_stock(producto_id, -cantidad, "venta", f"Pedido #{pedido.id}", usuario.id)
+        saldo = _mover_stock(producto_id, -cantidad, "venta", f"Pedido #{pedido.id}", usuario.id,
+                             pedido_id=pedido.id, solo_activos=True)
         if saldo is None:
             db.session.rollback()
-            quedan = db.session.execute(select(Producto.existencias).where(Producto.id == producto_id)).scalar() or 0
-            return None, f"Ya no hay suficientes unidades de {nombre} (quedan {quedan})."
+            fila = db.session.execute(select(Producto.existencias, Producto.activo).where(Producto.id == producto_id)).first()
+            if fila is None or not fila.activo:
+                return None, f"{nombre} ya no está disponible."
+            return None, f"Ya no hay suficientes unidades de {nombre} (quedan {fila.existencias})."
         pedido.detalles.append(
             PedidoDetalle(producto_id=producto_id, nombre=nombre, valor_unitario=valor, cantidad=cantidad)
         )
@@ -500,18 +521,32 @@ def cancelar_pedido(pedido_id, usuario, por, motivo=""):
     )
     if resultado.rowcount != 1:
         db.session.rollback()
-        return False
+        return False, []
+    sin_devolver = []
     for detalle in PedidoDetalle.query.filter_by(pedido_id=pedido_id).all():
-        existe = db.session.execute(select(Producto.id).where(Producto.id == detalle.producto_id)).first()
-        if not existe:
-            continue  # el producto ya se eliminó: no hay existencias que devolver
-        saldo = _mover_stock(detalle.producto_id, detalle.cantidad, "devolucion",
-                             f"Pedido #{pedido_id} cancelado", usuario.id, validar_tope=False)
+        # Solo se devuelve lo que el historial de inventario registra como vendido en ESTE pedido y para
+        # ESE producto. Si no hay tal venta (por ejemplo, un producto borrado por una versión anterior cuyo
+        # número se reutilizó), no se toca ningún otro artículo.
+        venta = db.session.execute(
+            select(Movimiento).where(
+                Movimiento.tipo == "venta",
+                Movimiento.producto_id == detalle.producto_id,
+                or_(
+                    Movimiento.pedido_id == pedido_id,
+                    and_(Movimiento.pedido_id.is_(None), Movimiento.nota == f"Pedido #{pedido_id}"),
+                ),
+            )
+        ).scalars().first()
+        if venta is None:
+            sin_devolver.append(detalle.nombre)
+            continue
+        saldo = _mover_stock(detalle.producto_id, -venta.cantidad, "devolucion",
+                             f"Pedido #{pedido_id} cancelado", usuario.id, validar_tope=False, pedido_id=pedido_id)
         if saldo is None:
             db.session.rollback()
-            return False
+            return False, []
     db.session.commit()
-    return True
+    return True, sin_devolver
 
 
 def interpretar_existencias(texto):
@@ -629,7 +664,7 @@ def buscar_productos(consulta):
     buscado = normalizar(consulta)
     if not buscado:
         return []
-    todos = Producto.query.order_by(Producto.id).all()
+    todos = Producto.query.filter(Producto.activo.is_(True)).order_by(Producto.id).all()
     exactos = [p for p in todos if normalizar(p.nombre) == buscado]
     return exactos or [p for p in todos if buscado in normalizar(p.nombre)]
 
@@ -700,7 +735,7 @@ def pantalla_busqueda(accion):
 def raiz():
     """Menú digital público: lo ve cualquier persona, sin iniciar sesión."""
     consulta = request.args.get("q", "").strip()[:120]
-    productos = Producto.query.order_by(Producto.id).all()
+    productos = Producto.query.filter(Producto.activo.is_(True)).order_by(Producto.id).all()
     buscado = normalizar(consulta)
     if buscado:
         productos = [p for p in productos if buscado in normalizar(p.nombre)]
@@ -710,7 +745,7 @@ def raiz():
 @app.route("/producto/<int:producto_id>")
 def ver_producto(producto_id):
     producto = db.session.get(Producto, producto_id)
-    if producto is None:
+    if producto is None or not producto.activo:
         flash("No se encontró el producto.", "error")
         return redirect(url_for("raiz"))
     return render_template(
@@ -799,7 +834,7 @@ def carrito_agregar(producto_id):
     volver_a_menu = redirect(url_for("raiz", q=request.form.get("q", "").strip()[:120] or None))
 
     producto = db.session.get(Producto, producto_id)
-    if producto is None:
+    if producto is None or not producto.activo:
         flash("No se encontró el producto.", "error")
         return redirect(url_for("raiz"))
 
@@ -847,7 +882,7 @@ def carrito_cambiar(producto_id):
         accion = request.form.get("accion")
         if accion == "mas":
             producto = db.session.get(Producto, producto_id)
-            limite = min(MAX_CANTIDAD, producto.existencias) if producto else 0
+            limite = min(MAX_CANTIDAD, producto.existencias) if producto and producto.activo else 0
             if carrito_actual[producto_id] + 1 > limite:
                 flash("No hay más unidades disponibles de este producto.", "error")
             else:
@@ -949,8 +984,12 @@ def pedido_cancelar(pedido_id):
 
     por = "administrador" if current_user.es_admin else "cliente"
     motivo = " ".join(request.form.get("motivo", "").split())[:MAX_NOTA] if current_user.es_admin else ""
-    if cancelar_pedido(pedido_id, current_user, por, motivo):
+    cancelado, sin_devolver = cancelar_pedido(pedido_id, current_user, por, motivo)
+    if cancelado:
         flash(f"Pedido #{pedido_id} cancelado. Las existencias se devolvieron al inventario.", "success")
+        if sin_devolver:
+            flash("No se devolvieron existencias de: " + ", ".join(sin_devolver)
+                  + " (ese producto ya no existe en el inventario o fue reemplazado).", "error")
     elif current_user.es_admin:
         flash("Este pedido ya no se puede cancelar (ya fue entregado o cancelado).", "error")
     else:
@@ -1008,7 +1047,7 @@ def logout():
 @app.route("/inicio")
 @admin_requerido
 def inicio():
-    productos = Producto.query.order_by(Producto.id).all()
+    productos = Producto.query.filter(Producto.activo.is_(True)).order_by(Producto.id).all()
     return render_template("inicio.html", productos=productos)
 
 
@@ -1064,7 +1103,7 @@ def eliminar_buscar():
 @admin_requerido
 def editar_producto(producto_id):
     producto = db.session.get(Producto, producto_id)
-    if producto is None:
+    if producto is None or not producto.activo:
         return redirect(url_for("editar_buscar", resultado="no_encontrado"))
     errores = {}
     datos = {
@@ -1095,15 +1134,15 @@ def editar_producto(producto_id):
 @app.route("/productos/<int:producto_id>/eliminar", methods=["GET", "POST"])
 @admin_requerido
 def eliminar_producto(producto_id):
+    """Elimina el producto del menú. No se borra de la base de datos: se inactiva y se conserva su
+    historial de inventario y la foto, para que los pedidos antiguos y el inventario sigan siendo consistentes."""
     producto = db.session.get(Producto, producto_id)
-    if producto is None:
+    if producto is None or not producto.activo:
         return redirect(url_for("eliminar_buscar", resultado="no_encontrado"))
 
     if request.method == "POST":
-        imagen = producto.imagen
-        db.session.delete(producto)
+        producto.activo = False
         db.session.commit()
-        borrar_foto(imagen)
         return redirect(url_for("eliminar_buscar", resultado="eliminado"))
 
     return render_template(
@@ -1116,10 +1155,12 @@ def eliminar_producto(producto_id):
 @app.route("/inventario")
 @admin_requerido
 def inventario():
-    productos = Producto.query.order_by(func.lower(Producto.nombre)).all()
+    todos = Producto.query.order_by(func.lower(Producto.nombre)).all()
+    productos = [p for p in todos if p.activo]
     return render_template(
         "inventario.html",
         productos=productos,
+        inactivos=[p for p in todos if not p.activo],
         agotados=sum(1 for p in productos if p.existencias <= 0),
         bajos=sum(1 for p in productos if 0 < p.existencias <= UMBRAL_STOCK_BAJO),
         umbral=UMBRAL_STOCK_BAJO,
@@ -1150,6 +1191,9 @@ def inventario_movimiento(producto_id):
     if producto is None:
         flash("No se encontró el producto.", "error")
         return redirect(url_for("inventario"))
+    if not producto.activo:
+        flash("Este producto está eliminado del menú. Reactívalo para registrar movimientos.", "error")
+        return redirect(url_for("inventario_producto", producto_id=producto_id))
 
     desde_lista = request.form.get("volver") == "lista"
     destino = url_for("inventario") if desde_lista else url_for("inventario_producto", producto_id=producto_id)
@@ -1200,6 +1244,19 @@ def inventario_movimiento(producto_id):
     else:
         flash(f"Conteo registrado: {producto.nombre} pasó de {anterior} a {saldo} (diferencia {delta:+d}).", "success")
     return redirect(destino)
+
+
+@app.route("/productos/<int:producto_id>/reactivar", methods=["POST"])
+@admin_requerido
+def producto_reactivar(producto_id):
+    producto = db.session.get(Producto, producto_id)
+    if producto is None:
+        flash("No se encontró el producto.", "error")
+        return redirect(url_for("inventario"))
+    producto.activo = True
+    db.session.commit()
+    flash(f"Producto reactivado: {producto.nombre}. Vuelve a mostrarse en el menú.", "success")
+    return redirect(url_for("inventario"))
 
 
 @app.errorhandler(CSRFError)

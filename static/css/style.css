@@ -357,6 +357,11 @@ a.boton-editar:hover { background: #a39e9e; }
 .acciones-pedido form { margin: 0; }
 .nota-corta { font-size: .8rem; color: #555; overflow-wrap: anywhere; }
 
+.subtitulo-eliminados { margin-top: 36px; }
+.aviso-inactivo { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 28px; }
+.aviso-inactivo p { margin: 0; }
+.aviso-inactivo form { margin: 0; }
+
 /* ---------- pie ---------- */
 .pie { background: var(--pie); color: #fff; margin: 0 auto; width: 100%; max-width: calc(var(--ancho) + 40px); }
 .pie-interno {

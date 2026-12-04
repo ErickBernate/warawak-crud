@@ -12,6 +12,7 @@
   <span class="estado estado-{{ producto.estado_stock }}">{{ producto.estado_texto }}</span>
 </p>
 
+{% if producto.activo %}
 <form class="formulario-movimiento" method="post" action="{{ url_for('inventario_movimiento', producto_id=producto.id) }}">
   {% include "_csrf.html" %}
   <h2>Registrar movimiento</h2>
@@ -35,6 +36,15 @@
   </div>
   <button type="submit" class="boton-rojo boton-movimiento">Registrar movimiento</button>
 </form>
+{% else %}
+<div class="aviso aviso-message aviso-inactivo" role="status">
+  <p>Este producto está eliminado del menú. Se conserva su historial; para registrar movimientos, reactívalo.</p>
+  <form method="post" action="{{ url_for('producto_reactivar', producto_id=producto.id) }}">
+    {% include "_csrf.html" %}
+    <button type="submit" class="boton-gris">Reactivar producto</button>
+  </form>
+</div>
+{% endif %}
 
 <h2 class="subtitulo-historial">Historial</h2>
 {% if movimientos %}

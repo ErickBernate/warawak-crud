@@ -51,4 +51,32 @@
 {% else %}
 <p class="vacio">Aún no hay productos. Créalos desde <a href="{{ url_for('crear') }}">Crear Producto</a>.</p>
 {% endif %}
+
+{% if inactivos %}
+<h2 class="subtitulo-historial subtitulo-eliminados">Productos eliminados del menú</h2>
+<p class="ayuda ayuda-izq">No se muestran a los clientes, pero conservan su historial de inventario y de pedidos. Puedes reactivarlos cuando quieras.</p>
+<div class="tabla-envoltura">
+  <table class="tabla-carrito tabla-inventario">
+    <caption class="solo-lectores">Productos eliminados del menú</caption>
+    <thead>
+      <tr><th scope="col">Producto</th><th scope="col">Existencias</th><th scope="col">Historial</th><th scope="col">Acción</th></tr>
+    </thead>
+    <tbody>
+      {% for p in inactivos %}
+      <tr>
+        <th scope="row" class="inventario-nombre">{{ p.nombre }}</th>
+        <td class="inventario-cifra">{{ p.existencias }}</td>
+        <td><a href="{{ url_for('inventario_producto', producto_id=p.id) }}">Movimientos<span class="solo-lectores"> de {{ p.nombre }}</span></a></td>
+        <td>
+          <form method="post" action="{{ url_for('producto_reactivar', producto_id=p.id) }}">
+            {% include "_csrf.html" %}
+            <button type="submit" class="boton-gris">Reactivar<span class="solo-lectores"> {{ p.nombre }}</span></button>
+          </form>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
 {% endblock %}
