@@ -4,10 +4,10 @@ import re
 import secrets
 import unicodedata
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from functools import wraps
 
-from flask import Flask, abort, flash, redirect, render_template, request, session, url_for
+from flask import Flask, abort, flash, redirect, render_template, request, send_file, session, url_for
 from flask_login import (
     LoginManager,
     UserMixin,
@@ -21,6 +21,8 @@ from flask_wtf.csrf import CSRFError, CSRFProtect
 from sqlalchemy import and_, func, inspect, or_, select, text, update
 from sqlalchemy.exc import IntegrityError
 from werkzeug.security import check_password_hash, generate_password_hash
+
+from reporte_inventario import construir_reporte
 
 app = Flask(__name__)
 
@@ -71,6 +73,8 @@ UMBRAL_STOCK_BAJO = 5        # hasta esta cantidad se marca "existencias bajas"
 EXISTENCIAS_EJEMPLO = 20     # para los productos de ejemplo de una base nueva
 MAX_NOTA = 200
 HORA_COLOMBIA = timezone(timedelta(hours=-5))  # Colombia no usa horario de verano
+DIAS_REPORTE = 30            # periodo de movimientos que el reporte trae por defecto
+MAX_DIAS_REPORTE = 366       # tope del periodo de movimientos en un reporte
 
 csrf = CSRFProtect(app)  # exige token en todos los formularios POST
 db = SQLAlchemy(app)
@@ -1165,6 +1169,8 @@ def inventario():
         bajos=sum(1 for p in productos if 0 < p.existencias <= UMBRAL_STOCK_BAJO),
         umbral=UMBRAL_STOCK_BAJO,
         max_existencias=MAX_EXISTENCIAS,
+        reporte_desde=periodo_por_defecto()[0].isoformat(),
+        reporte_hasta=periodo_por_defecto()[1].isoformat(),
     )
 
 
@@ -1257,6 +1263,57 @@ def producto_reactivar(producto_id):
     db.session.commit()
     flash(f"Producto reactivado: {producto.nombre}. Vuelve a mostrarse en el menú.", "success")
     return redirect(url_for("inventario"))
+
+
+def leer_fecha(texto):
+    """'2026-12-04' -> date, o None si no es una fecha válida."""
+    try:
+        return date.fromisoformat((texto or "").strip())
+    except ValueError:
+        return None
+
+
+def periodo_por_defecto():
+    hoy = datetime.now(HORA_COLOMBIA).date()
+    return hoy - timedelta(days=DIAS_REPORTE - 1), hoy
+
+
+@app.route("/inventario/reporte.xlsx")
+@admin_requerido
+def inventario_excel():
+    """Descarga el inventario y los movimientos del periodo en un archivo de Excel."""
+    desde_def, hasta_def = periodo_por_defecto()
+    desde = leer_fecha(request.args.get("desde")) or desde_def
+    hasta = leer_fecha(request.args.get("hasta")) or hasta_def
+    if desde > hasta:
+        flash("La fecha inicial del reporte no puede ser posterior a la final.", "error")
+        return redirect(url_for("inventario"))
+    if (hasta - desde).days >= MAX_DIAS_REPORTE:
+        flash(f"El periodo del reporte puede ser de hasta {MAX_DIAS_REPORTE} días.", "error")
+        return redirect(url_for("inventario"))
+
+    # Las fechas se guardan en UTC: el día local de Colombia empieza a las 05:00 UTC.
+    inicio_utc = datetime.combine(desde, datetime.min.time(), HORA_COLOMBIA).astimezone(timezone.utc).replace(tzinfo=None)
+    fin_utc = datetime.combine(hasta + timedelta(days=1), datetime.min.time(), HORA_COLOMBIA).astimezone(timezone.utc).replace(tzinfo=None)
+
+    productos = Producto.query.order_by(Producto.activo.desc(), func.lower(Producto.nombre)).all()
+    movimientos = (
+        Movimiento.query.filter(Movimiento.creado_en >= inicio_utc, Movimiento.creado_en < fin_utc)
+        .order_by(Movimiento.creado_en, Movimiento.id).all()
+    )
+    ahora = datetime.now(HORA_COLOMBIA)
+    archivo = construir_reporte(
+        productos, movimientos, desde=desde, hasta=hasta, generado=ahora.replace(tzinfo=None),
+        usuario=current_user.nombre, umbral=UMBRAL_STOCK_BAJO, zona=HORA_COLOMBIA,
+        tipos_movimiento=TIPOS_MOVIMIENTO,
+    )
+    return send_file(
+        archivo,
+        mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        as_attachment=True,
+        download_name=f"inventario_warawak_{ahora.strftime('%Y-%m-%d_%H%M')}.xlsx",
+        max_age=0,
+    )
 
 
 @app.errorhandler(CSRFError)

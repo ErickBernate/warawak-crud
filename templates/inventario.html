@@ -12,6 +12,17 @@
   <strong>{{ bajos }}</strong> con existencias bajas (hasta {{ umbral }} unidades)
 </p>
 
+<form class="reporte-excel" method="get" action="{{ url_for('inventario_excel') }}">
+  <span class="reporte-titulo">Reporte en Excel</span>
+  <label>Movimientos desde
+    <input type="date" name="desde" value="{{ reporte_desde }}" required>
+  </label>
+  <label>hasta
+    <input type="date" name="hasta" value="{{ reporte_hasta }}" required>
+  </label>
+  <button type="submit" class="boton-gris">Descargar Excel</button>
+</form>
+
 {% if productos %}
 <div class="tabla-envoltura">
   <table class="tabla-carrito tabla-inventario">

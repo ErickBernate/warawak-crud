@@ -297,6 +297,10 @@ a.boton-editar:hover { background: #a39e9e; }
 
 /* inventario */
 .resumen-inventario { margin: 0 0 20px; font-size: .95rem; }
+.reporte-excel { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin: 0 0 24px; padding: 12px 16px; background: #f5f5f5; font-size: .9rem; }
+.reporte-excel .reporte-titulo { font-weight: 600; }
+.reporte-excel label { display: flex; align-items: center; gap: 6px; }
+.reporte-excel input[type="date"] { height: 34px; padding: 0 8px; border: 1px solid #999; font: inherit; }
 .tabla-inventario th[scope="row"] { font-size: .95rem; font-weight: 600; color: var(--tinta); padding: 14px 12px; border-bottom: 1px solid var(--linea); }
 .inventario-cifra { font-variant-numeric: tabular-nums; font-weight: 600; text-align: right; }
 .nowrap { white-space: nowrap; }
