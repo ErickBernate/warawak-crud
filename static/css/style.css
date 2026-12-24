@@ -48,8 +48,8 @@ a { color: inherit; }
 .logo { display: block; line-height: 0; }
 .logo img { display: block; }
 
-.menu { display: flex; flex-wrap: wrap; gap: 12px 32px; margin-left: 24px; }
-.menu a, .menu .pendiente { text-decoration: none; font-size: 1rem; padding: 4px 0; }
+.menu { display: flex; flex-wrap: nowrap; align-items: center; gap: 24px; }
+.menu a, .menu .pendiente { text-decoration: none; font-size: .95rem; padding: 4px 0; white-space: nowrap; }
 .menu a[aria-current="page"] { border-bottom: 2px solid var(--dorado); }
 
 .form-salir { margin: 0 0 0 auto; display: inline-flex; }
@@ -382,6 +382,12 @@ a.boton-editar:hover { background: var(--rosa-hover); }
 .pie-suscribirse { margin: 0; align-self: center; font-size: .95rem; }
 
 /* ---------- pantallas pequeñas ---------- */
+/* Pantallas medianas: el menú del administrador pasa a su propia fila, debajo del logo. */
+@media (max-width: 980px) {
+  .encabezado-interno { flex-wrap: wrap; row-gap: 8px; }
+  .encabezado-interno > .menu:not(.menu-publico) { order: 3; width: 100%; flex-wrap: wrap; gap: 8px 24px; }
+}
+
 @media (max-width: 760px) {
   .encabezado-interno { flex-wrap: wrap; gap: 12px 20px; }
   .menu, .menu-publico { margin-left: 0; margin-right: 0; order: 3; width: 100%; }
