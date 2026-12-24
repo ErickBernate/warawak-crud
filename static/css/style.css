@@ -316,6 +316,7 @@ a.boton-editar:hover { background: var(--rosa-hover); }
 .inventario-cifra { font-variant-numeric: tabular-nums; font-weight: 600; text-align: right; white-space: nowrap; }
 .ref-inventario { display: block; margin-top: 2px; font-size: .78rem; font-weight: 400; color: #6b5a60; }
 .sin-dato { color: #999; font-weight: 400; }
+.ganancia { color: #17502a; }
 .enlaces-inventario { margin: -12px 0 24px; font-size: .9rem; }
 .catalogo-subir { display: flex; flex-direction: column; gap: 12px; align-items: flex-start; }
 .catalogo-subir .grupo { width: 100%; }

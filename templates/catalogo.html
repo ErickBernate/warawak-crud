@@ -9,7 +9,7 @@
 
 <p class="resumen-inventario">
   {% if total %}
-    <strong>{{ total | miles }}</strong> productos cargados · última actualización {{ actualizado | fecha_local }}
+    <strong>{{ total | miles }}</strong> productos cargados · <strong>{{ con_precio_publico | miles }}</strong> con precio público · última actualización {{ actualizado | fecha_local }}
   {% else %}
     Aún no has cargado el catálogo.
   {% endif %}
@@ -22,7 +22,7 @@
     <label for="catalogo">Archivo de Excel del proveedor (.xlsx)</label>
     <input type="file" id="catalogo" name="catalogo" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required>
   </div>
-  <p class="ayuda ayuda-izq">Se lee la primera hoja: nombre y referencia, SKU, categoría y precio mayorista. Al subir uno nuevo, reemplaza al anterior. Tu inventario no cambia.</p>
+  <p class="ayuda ayuda-izq">Se lee la primera hoja: nombre y referencia, SKU, categoría, precio mayorista y, si la tiene, la columna PRECIO PÚBLICO que agrega el programa <code>precios_trendy.py</code>. Al subir uno nuevo, reemplaza al anterior. Tu inventario no cambia.</p>
   <button type="submit" class="boton-rojo">{{ 'Actualizar catálogo' if total else 'Subir catálogo' }}</button>
 </form>
 
@@ -45,6 +45,8 @@
           <th scope="col">Producto</th>
           <th scope="col">Categoría</th>
           <th scope="col">Precio mayorista</th>
+          <th scope="col">Precio público</th>
+          <th scope="col">Ganancia</th>
           <th scope="col">En tu inventario</th>
         </tr>
       </thead>
@@ -55,6 +57,8 @@
           <th scope="row" class="inventario-nombre">{{ c.nombre_completo }}</th>
           <td>{{ c.categoria }}</td>
           <td class="inventario-cifra">{% if c.precio_mayorista %}{{ c.precio_mayorista | pesos }}{% else %}<span class="sin-dato">—</span>{% endif %}</td>
+          <td class="inventario-cifra">{% if c.precio_publico %}{{ c.precio_publico | pesos }}{% else %}<span class="sin-dato">—</span>{% endif %}</td>
+          <td class="inventario-cifra ganancia">{% if c.ganancia is not none %}{{ c.ganancia | pesos }}{% else %}<span class="sin-dato">—</span>{% endif %}</td>
           <td>{% if c.en_inventario %}<span class="estado estado-disponible">Sí</span>{% else %}<span class="sin-dato">No</span>{% endif %}</td>
         </tr>
         {% endfor %}

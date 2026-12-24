@@ -161,6 +161,31 @@ def separar_nombre(nombre_original, sku=""):
     return nombre[:120], ref, tono
 
 
+def referencia_de_tienda(valor, nombre=""):
+    """Referencia y tono a partir del código de la tienda: 'BAT1878#2' -> ('BAT1878', '#2'),
+    'STN-KNL2783' -> ('KNL2783', ''). Si no se entiende, intenta con el nombre del producto."""
+    v = " ".join(str(valor or "").split()).upper()
+    v = re.sub(r"^(STN|ESTANDAR)[-\s]+", "", v)
+    if "#" in v:
+        ref, tono = v.split("#", 1)
+        ref = normalizar_referencia(ref.strip(" -"))
+        if ref:
+            return ref, normalizar_tono(tono)
+    m = re.match(r"^TONO\s*([0-9.,]+)[-\s]+([A-Z0-9-]+)$", v)  # 'TONO 04-BMT1675'
+    if m and normalizar_referencia(m.group(2)):
+        return normalizar_referencia(m.group(2)), normalizar_tono(m.group(1))
+    partes = v.split(" ", 1)
+    if len(partes) == 2:  # 'ES26 FRESA' -> ('ES26', 'Fresa')
+        ref = normalizar_referencia(partes[0])
+        if ref and re.search(r"\d", ref):
+            return ref, normalizar_tono(partes[1])
+    ref = normalizar_referencia(v)
+    if ref:
+        return ref, ""
+    _, ref, tono = separar_nombre(nombre or v)
+    return ref, tono
+
+
 def _buscar_columnas(encabezados):
     """Ubica las columnas por su título (no por su posición), por si el proveedor las reordena."""
     columnas = {}
@@ -170,6 +195,10 @@ def _buscar_columnas(encabezados):
             columnas["nombre"] = i
         elif "SKU" in t and "sku" not in columnas:
             columnas["sku"] = i
+        elif "VTEX" in t and "vtex" not in columnas:
+            columnas["vtex"] = i
+        elif "PUBLICO" in t and "precio_publico" not in columnas:
+            columnas["precio_publico"] = i
         elif "CATEGOR" in t and "categoria" not in columnas:
             columnas["categoria"] = i
         elif "PRECIO" in t and "precio" not in columnas:
@@ -248,6 +277,8 @@ def leer_catalogo(archivo, max_filas=5000):
             "categoria": mapear_categoria(celda(fila, "categoria"), celda(fila, "linea"), nombre_original),
             "precio_mayorista": _entero(celda(fila, "precio")),
             "cantidad_minima": " ".join(str(celda(fila, "minimo") or "").split())[:40],
+            "vtex_id": _entero(celda(fila, "vtex")),
+            "precio_publico": _entero(celda(fila, "precio_publico")) or None,
         })
     libro.close()
     return productos, omitidos

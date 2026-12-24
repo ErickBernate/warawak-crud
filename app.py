@@ -279,12 +279,21 @@ class CatalogoItem(db.Model):
     sku = db.Column(db.String(60), nullable=False, default="")
     categoria = db.Column(db.String(40), nullable=False, default="")
     precio_mayorista = db.Column(db.Integer, nullable=True)
+    precio_publico = db.Column(db.Integer, nullable=True)   # precio de la tienda oficial (precios_trendy.py)
+    vtex_id = db.Column(db.Integer, nullable=True)          # ID del producto en la tienda oficial
     cantidad_minima = db.Column(db.String(40), nullable=False, default="")
     actualizado_en = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc))
 
     @property
     def nombre_completo(self):
         return f"{self.nombre} · Tono {self.tono}" if self.tono else self.nombre
+
+    @property
+    def ganancia(self):
+        """Ganancia por unidad si se vende al precio de la tienda oficial."""
+        if self.precio_publico and self.precio_mayorista:
+            return self.precio_publico - self.precio_mayorista
+        return None
 
 
 @login_manager.user_loader
@@ -407,6 +416,11 @@ def migrar_base():
             conexion.execute(text("CREATE INDEX IF NOT EXISTS ix_movimiento_inventario_factura_id ON movimiento_inventario (factura_id)"))
         if columnas_mov and "costo_unitario" not in columnas_mov:
             conexion.execute(text("ALTER TABLE movimiento_inventario ADD COLUMN costo_unitario INTEGER"))
+        if inspector.has_table("catalogo_proveedor"):
+            columnas_catalogo = {c["name"] for c in inspector.get_columns("catalogo_proveedor")}
+            for columna in ("precio_publico", "vtex_id"):
+                if columna not in columnas_catalogo:
+                    conexion.execute(text(f"ALTER TABLE catalogo_proveedor ADD COLUMN {columna} INTEGER"))
         if columnas_detalle and "costo_unitario" not in columnas_detalle:
             conexion.execute(text("ALTER TABLE pedido_detalle ADD COLUMN costo_unitario INTEGER"))
         if "activo" not in columnas_producto:
@@ -1549,7 +1563,9 @@ def catalogo_proveedor():
             vistos.add(clave)
             db.session.add(CatalogoItem(proveedor=PROVEEDOR_PRINCIPAL, **item))
         db.session.commit()
-        mensaje = f"Catálogo actualizado: {len(vistos)} productos de {PROVEEDOR_PRINCIPAL}."
+        con_precio = sum(1 for item in productos if item.get("precio_publico"))
+        mensaje = f"Catálogo actualizado: {len(vistos)} productos de {PROVEEDOR_PRINCIPAL}"
+        mensaje += f", {con_precio} con precio público." if con_precio else " (sin precio público: usa precios_trendy.py para agregarlo)."
         if repetidos:
             mensaje += f" Se ignoraron {repetidos} filas repetidas."
         flash(mensaje, "success")
@@ -1560,6 +1576,8 @@ def catalogo_proveedor():
 
     consulta = request.args.get("q", "").strip()[:60]
     total = CatalogoItem.query.filter_by(proveedor=PROVEEDOR_PRINCIPAL).count()
+    con_precio_publico = CatalogoItem.query.filter(
+        CatalogoItem.proveedor == PROVEEDOR_PRINCIPAL, CatalogoItem.precio_publico.isnot(None)).count()
     actualizado = db.session.execute(
         select(func.max(CatalogoItem.actualizado_en)).where(CatalogoItem.proveedor == PROVEEDOR_PRINCIPAL)
     ).scalar()
@@ -1580,7 +1598,7 @@ def catalogo_proveedor():
         for c in resultados:
             c.en_inventario = (c.referencia, c.tono.lower()) in en_inventario
     return render_template(
-        "catalogo.html", total=total, actualizado=actualizado, consulta=consulta,
+        "catalogo.html", total=total, actualizado=actualizado, consulta=consulta, con_precio_publico=con_precio_publico,
         resultados=resultados, proveedor=PROVEEDOR_PRINCIPAL,
     )
 
