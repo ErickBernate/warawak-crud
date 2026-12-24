@@ -324,9 +324,13 @@ def migrar_base():
 
 
 with app.app_context():
+    # Los productos de ejemplo solo se crean en una base NUEVA. Si el inventario se limpió a propósito
+    # (python limpiar_inventario.py), queda vacío aunque se reinicie la app.
+    base_nueva = not inspect(db.engine).has_table("producto")
     db.create_all()
     migrar_base()
-    sembrar_datos()
+    if base_nueva:
+        sembrar_datos()
 
 
 def admin_requerido(vista):
