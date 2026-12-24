@@ -1,4 +1,4 @@
-"""Prototipo Warawak: login, cuentas de usuario, listado, creación, edición y eliminación de productos (Flask + SQLite)."""
+"""Prototipo Yomy Toromy (antes Warawak): login, cuentas de usuario, listado, creación, edición y eliminación de productos (Flask + SQLite)."""
 import os
 import re
 import secrets
