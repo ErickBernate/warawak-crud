@@ -22,7 +22,7 @@
               <span class="carrito-foto">
                 {% if l.producto.imagen %}<img src="{{ url_for('static', filename='img/productos/' ~ l.producto.imagen) }}" alt="">{% else %}<span aria-hidden="true">{{ l.producto.nombre[0] }}</span>{% endif %}
               </span>
-              <span>{{ l.producto.nombre }}</span>
+              <span>{{ l.producto.nombre_completo }}</span>
             </a>
             {% if l.excede %}
             <p class="advertencia-linea" role="alert">{% if l.disponible <= 0 %}Agotado: quita este producto para continuar.{% else %}Solo quedan {{ l.disponible }} disponibles: baja la cantidad.{% endif %}</p>
@@ -32,10 +32,10 @@
           <td>
             <form class="cantidad-fila" method="post" action="{{ url_for('carrito_cambiar', producto_id=l.producto.id) }}">
               {% include "_csrf.html" %}
-              <button type="submit" name="accion" value="menos" class="cantidad-boton" aria-label="Una unidad menos de {{ l.producto.nombre }}">−</button>
+              <button type="submit" name="accion" value="menos" class="cantidad-boton" aria-label="Una unidad menos de {{ l.producto.nombre_completo }}">−</button>
               <span class="cantidad-valor" aria-label="{{ l.cantidad }} unidades">{{ l.cantidad }}</span>
-              <button type="submit" name="accion" value="mas" class="cantidad-boton cantidad-mas" aria-label="Una unidad más de {{ l.producto.nombre }}" {% if l.cantidad >= l.limite %}disabled{% endif %}>+</button>
-              <button type="submit" name="accion" value="quitar" class="enlace-quitar" aria-label="Quitar {{ l.producto.nombre }} del carrito">Quitar</button>
+              <button type="submit" name="accion" value="mas" class="cantidad-boton cantidad-mas" aria-label="Una unidad más de {{ l.producto.nombre_completo }}" {% if l.cantidad >= l.limite %}disabled{% endif %}>+</button>
+              <button type="submit" name="accion" value="quitar" class="enlace-quitar" aria-label="Quitar {{ l.producto.nombre_completo }} del carrito">Quitar</button>
             </form>
           </td>
           <td class="subtotal">{{ l.subtotal | pesos }}</td>

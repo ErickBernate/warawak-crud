@@ -17,6 +17,8 @@ from sqlalchemy import inspect, text
 
 from app import (
     CARPETA_IMAGENES,
+    FacturaCompra,
+    FacturaCompraDetalle,
     HORA_COLOMBIA,
     Movimiento,
     Pedido,
@@ -31,6 +33,7 @@ with app.app_context():
     productos = Producto.query.count()
     movimientos = Movimiento.query.count()
     pedidos = Pedido.query.count()
+    facturas = FacturaCompra.query.count()
     clientes = Usuario.query.filter(Usuario.rol != "admin").count()
     admins = Usuario.query.filter_by(rol="admin").count()
 
@@ -38,10 +41,12 @@ with app.app_context():
     print(f"  - Productos:                 {productos}")
     print(f"  - Movimientos de inventario: {movimientos}")
     print(f"  - Pedidos:                   {pedidos}")
+    print(f"  - Facturas de compra:        {facturas}")
     print(f"  - Cuentas de clientes:       {clientes}")
     print(f"  - Administradores:           {admins} (se conservan)")
     print()
-    print("Se borrarán TODOS los productos, sus fotos, los movimientos y los pedidos.")
+    print("Se borrarán TODOS los productos, sus fotos, los movimientos, los pedidos y las facturas de compra.")
+    print("El catálogo del proveedor se conserva.")
 
     borrar_clientes = False
     if clientes:
@@ -61,6 +66,8 @@ with app.app_context():
         print(f"Copia de seguridad guardada en: {respaldo}")
 
     # 2) Borrado en una sola transacción: o se borra todo o no cambia nada.
+    FacturaCompraDetalle.query.delete()
+    FacturaCompra.query.delete()
     PedidoDetalle.query.delete()
     Pedido.query.delete()
     Movimiento.query.delete()
@@ -70,7 +77,8 @@ with app.app_context():
     if inspect(db.engine).has_table("sqlite_sequence"):
         # Los números de producto, movimiento y pedido vuelven a empezar en 1.
         db.session.execute(text(
-            "DELETE FROM sqlite_sequence WHERE name IN ('producto', 'movimiento_inventario', 'pedido', 'pedido_detalle')"
+            "DELETE FROM sqlite_sequence WHERE name IN ('producto', 'movimiento_inventario', 'pedido', 'pedido_detalle', "
+            "'factura_compra', 'factura_compra_detalle')"
         ))
     db.session.commit()
 
@@ -88,6 +96,7 @@ with app.app_context():
     print(f"  - Productos borrados:   {productos}")
     print(f"  - Movimientos borrados: {movimientos}")
     print(f"  - Pedidos borrados:     {pedidos}")
+    print(f"  - Facturas borradas:    {facturas}")
     print(f"  - Fotos borradas:       {borradas}")
     if borrar_clientes:
         print(f"  - Clientes borrados:    {clientes}")

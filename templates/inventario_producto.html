@@ -1,10 +1,10 @@
 {% extends "base.html" %}
-{% block titulo %}Inventario de {{ producto.nombre }} · Yomy Toromy{% endblock %}
+{% block titulo %}Inventario de {{ producto.nombre_completo }} · Yomy Toromy{% endblock %}
 {% block menu %}{% include "_menu.html" %}{% endblock %}
 
 {% block contenido %}
 <p class="migas"><a href="{{ url_for('inventario') }}">← Volver al inventario</a></p>
-<h1 class="titulo-pagina titulo-izquierda">{{ producto.nombre }}</h1>
+<h1 class="titulo-pagina titulo-izquierda">{{ producto.nombre_completo }}</h1>
 {% include "_avisos.html" %}
 
 <p class="inventario-actual">
@@ -50,7 +50,7 @@
 {% if movimientos %}
 <div class="tabla-envoltura">
   <table class="tabla-carrito tabla-inventario">
-    <caption class="solo-lectores">Últimos movimientos de {{ producto.nombre }}</caption>
+    <caption class="solo-lectores">Últimos movimientos de {{ producto.nombre_completo }}</caption>
     <thead>
       <tr><th scope="col">Fecha</th><th scope="col">Tipo</th><th scope="col">Cantidad</th><th scope="col">Existencias después</th><th scope="col">Nota</th><th scope="col">Registrado por</th></tr>
     </thead>

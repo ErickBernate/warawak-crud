@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+{% block titulo %}Catálogo de {{ proveedor }} · Yomy Toromy{% endblock %}
+{% block menu %}{% include "_menu.html" %}{% endblock %}
+
+{% block contenido %}
+<p class="migas"><a href="{{ url_for('inventario') }}">← Volver al inventario</a></p>
+<h1 class="titulo-pagina titulo-izquierda">Catálogo de {{ proveedor }}</h1>
+{% include "_avisos.html" %}
+
+<p class="resumen-inventario">
+  {% if total %}
+    <strong>{{ total | miles }}</strong> productos cargados · última actualización {{ actualizado | fecha_local }}
+  {% else %}
+    Aún no has cargado el catálogo.
+  {% endif %}
+</p>
+
+<form class="formulario-movimiento catalogo-subir" method="post" enctype="multipart/form-data">
+  {% include "_csrf.html" %}
+  <h2>{{ 'Actualizar catálogo' if total else 'Subir catálogo' }}</h2>
+  <div class="grupo">
+    <label for="catalogo">Archivo de Excel del proveedor (.xlsx)</label>
+    <input type="file" id="catalogo" name="catalogo" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required>
+  </div>
+  <p class="ayuda ayuda-izq">Se lee la primera hoja: nombre y referencia, SKU, categoría y precio mayorista. Al subir uno nuevo, reemplaza al anterior. Tu inventario no cambia.</p>
+  <button type="submit" class="boton-rojo">{{ 'Actualizar catálogo' if total else 'Subir catálogo' }}</button>
+</form>
+
+{% if total %}
+<h2 class="subtitulo-historial">Buscar en el catálogo</h2>
+<form class="catalogo-buscar" method="get" role="search">
+  <label for="q" class="solo-lectores">Referencia o nombre</label>
+  <input class="campo" type="search" id="q" name="q" value="{{ consulta }}" placeholder="Referencia o nombre, ej. LVA2689 o labial">
+  <button type="submit" class="boton-rojo">Buscar</button>
+</form>
+
+{% if consulta %}
+  {% if resultados %}
+  <div class="tabla-envoltura">
+    <table class="tabla-carrito tabla-inventario">
+      <caption class="solo-lectores">Productos del catálogo que coinciden con «{{ consulta }}»</caption>
+      <thead>
+        <tr>
+          <th scope="col">Referencia</th>
+          <th scope="col">Producto</th>
+          <th scope="col">Categoría</th>
+          <th scope="col">Precio mayorista</th>
+          <th scope="col">En tu inventario</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for c in resultados %}
+        <tr>
+          <td class="nowrap">{{ c.referencia }}</td>
+          <th scope="row" class="inventario-nombre">{{ c.nombre_completo }}</th>
+          <td>{{ c.categoria }}</td>
+          <td class="inventario-cifra">{% if c.precio_mayorista %}{{ c.precio_mayorista | pesos }}{% else %}<span class="sin-dato">—</span>{% endif %}</td>
+          <td>{% if c.en_inventario %}<span class="estado estado-disponible">Sí</span>{% else %}<span class="sin-dato">No</span>{% endif %}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% if resultados | length == 60 %}<p class="ayuda ayuda-izq">Se muestran los primeros 60 resultados. Escribe algo más específico para ver otros.</p>{% endif %}
+  {% else %}
+  <p class="vacio izquierda">No hay productos del catálogo que coincidan con «{{ consulta }}».</p>
+  {% endif %}
+{% endif %}
+{% endif %}
+{% endblock %}

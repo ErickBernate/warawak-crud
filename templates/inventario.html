@@ -23,6 +23,8 @@
   <button type="submit" class="boton-gris">Descargar Excel</button>
 </form>
 
+<p class="enlaces-inventario"><a href="{{ url_for('catalogo_proveedor') }}">Catálogo del proveedor (Trendy)</a></p>
+
 {% if productos %}
 <div class="tabla-envoltura">
   <table class="tabla-carrito tabla-inventario">
@@ -31,6 +33,7 @@
       <tr>
         <th scope="col">Producto</th>
         <th scope="col">Existencias</th>
+        <th scope="col">Costo</th>
         <th scope="col">Estado</th>
         <th scope="col">Registrar conteo físico</th>
         <th scope="col">Detalle</th>
@@ -39,8 +42,9 @@
     <tbody>
       {% for p in productos %}
       <tr>
-        <th scope="row" class="inventario-nombre">{{ p.nombre }}</th>
+        <th scope="row" class="inventario-nombre">{{ p.nombre_completo }}{% if p.referencia %}<span class="ref-inventario">Ref. {{ p.referencia }}{% if p.categoria %} · {{ p.categoria }}{% endif %}</span>{% endif %}</th>
         <td class="inventario-cifra">{{ p.existencias }}</td>
+        <td class="inventario-cifra">{% if p.costo %}{{ p.costo | pesos }}{% else %}<span class="sin-dato">—</span>{% endif %}</td>
         <td><span class="estado estado-{{ p.estado_stock }}">{{ p.estado_texto }}</span></td>
         <td>
           <form class="conteo-fila" method="post" action="{{ url_for('inventario_movimiento', producto_id=p.id) }}">
@@ -48,11 +52,11 @@
             <input type="hidden" name="tipo" value="ajuste">
             <input type="hidden" name="volver" value="lista">
             <input type="number" name="cantidad" min="0" max="{{ max_existencias }}" value="{{ p.existencias }}" inputmode="numeric"
-                   aria-label="Cantidad contada de {{ p.nombre }}" required>
+                   aria-label="Cantidad contada de {{ p.nombre_completo }}" required>
             <button type="submit" class="boton-gris">Guardar conteo</button>
           </form>
         </td>
-        <td><a href="{{ url_for('inventario_producto', producto_id=p.id) }}">Movimientos<span class="solo-lectores"> de {{ p.nombre }}</span></a></td>
+        <td><a href="{{ url_for('inventario_producto', producto_id=p.id) }}">Movimientos<span class="solo-lectores"> de {{ p.nombre_completo }}</span></a></td>
       </tr>
       {% endfor %}
     </tbody>
@@ -75,13 +79,13 @@
     <tbody>
       {% for p in inactivos %}
       <tr>
-        <th scope="row" class="inventario-nombre">{{ p.nombre }}</th>
+        <th scope="row" class="inventario-nombre">{{ p.nombre_completo }}</th>
         <td class="inventario-cifra">{{ p.existencias }}</td>
-        <td><a href="{{ url_for('inventario_producto', producto_id=p.id) }}">Movimientos<span class="solo-lectores"> de {{ p.nombre }}</span></a></td>
+        <td><a href="{{ url_for('inventario_producto', producto_id=p.id) }}">Movimientos<span class="solo-lectores"> de {{ p.nombre_completo }}</span></a></td>
         <td>
           <form method="post" action="{{ url_for('producto_reactivar', producto_id=p.id) }}">
             {% include "_csrf.html" %}
-            <button type="submit" class="boton-gris">Reactivar<span class="solo-lectores"> {{ p.nombre }}</span></button>
+            <button type="submit" class="boton-gris">Reactivar<span class="solo-lectores"> {{ p.nombre_completo }}</span></button>
           </form>
         </td>
       </tr>

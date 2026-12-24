@@ -18,10 +18,11 @@ from flask_login import (
 )
 from flask_sqlalchemy import SQLAlchemy
 from flask_wtf.csrf import CSRFError, CSRFProtect
-from sqlalchemy import and_, func, inspect, or_, select, text, update
+from sqlalchemy import Index, UniqueConstraint, and_, func, inspect, or_, select, text, update
 from sqlalchemy.exc import IntegrityError
 from werkzeug.security import check_password_hash, generate_password_hash
 
+from catalogo import CATEGORIAS, CatalogoInvalido, leer_catalogo, normalizar_referencia, normalizar_tono
 from reporte_inventario import construir_reporte
 
 app = Flask(__name__)
@@ -104,7 +105,11 @@ class Usuario(UserMixin, db.Model):
 
 class Producto(db.Model):
     # AUTOINCREMENT: el número de un producto nunca se vuelve a asignar a otro (en bases nuevas).
-    __table_args__ = {"sqlite_autoincrement": True}
+    # Referencia + tono identifican un producto: el mismo tono de la misma referencia no se repite.
+    __table_args__ = (
+        Index("ux_producto_ref_tono", "referencia", "tono", unique=True, sqlite_where=text("referencia IS NOT NULL")),
+        {"sqlite_autoincrement": True},
+    )
     id = db.Column(db.Integer, primary_key=True)
     nombre = db.Column(db.String(120), nullable=False)
     valor = db.Column(db.Integer, nullable=False)
@@ -114,6 +119,11 @@ class Producto(db.Model):
     # False = eliminado del menú. La fila y su historial se conservan para que el inventario y los
     # pedidos antiguos sigan siendo consistentes (los productos ya no se borran de la base de datos).
     activo = db.Column(db.Boolean, nullable=False, default=True)
+    referencia = db.Column(db.String(30), nullable=True, index=True)   # código del proveedor, ej. LVA2689
+    tono = db.Column(db.String(40), nullable=False, default="")         # ej. "#4" o "Café"; "" si no tiene
+    color_tono = db.Column(db.String(7), nullable=True)                 # ej. "#B3263A", para mostrar el tono
+    categoria = db.Column(db.String(40), nullable=False, default="")
+    costo = db.Column(db.Integer, nullable=True)  # lo que costó comprarlo. PRIVADO: solo lo ve el administrador
     movimientos = db.relationship(
         "Movimiento", backref="producto", cascade="save-update, merge", order_by="Movimiento.id"
     )
@@ -128,6 +138,11 @@ class Producto(db.Model):
     def estado_texto(self):
         return {"agotado": "Agotado", "bajo": "Existencias bajas", "disponible": "Disponible"}[self.estado_stock]
 
+    @property
+    def nombre_completo(self):
+        """'Labial Velvet Andrómeda · Tono #4' (o solo el nombre si no tiene tono)."""
+        return f"{self.nombre} · Tono {self.tono}" if self.tono else self.nombre
+
 
 class Movimiento(db.Model):
     """Registro de cada cambio de existencias (entrada, salida, conteo físico...)."""
@@ -141,6 +156,8 @@ class Movimiento(db.Model):
     nota = db.Column(db.String(MAX_NOTA), nullable=False, default="")
     usuario_id = db.Column(db.Integer, db.ForeignKey("usuario.id"), nullable=True)
     pedido_id = db.Column(db.Integer, nullable=True, index=True)  # pedido que originó una venta o devolución
+    factura_id = db.Column(db.Integer, nullable=True, index=True)  # factura de compra que originó una entrada
+    costo_unitario = db.Column(db.Integer, nullable=True)          # costo de cada unidad en una compra
     creado_en = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc))
     usuario = db.relationship("Usuario")
 
@@ -205,10 +222,69 @@ class PedidoDetalle(db.Model):
     nombre = db.Column(db.String(120), nullable=False)
     valor_unitario = db.Column(db.Integer, nullable=False)
     cantidad = db.Column(db.Integer, nullable=False)
+    costo_unitario = db.Column(db.Integer, nullable=True)  # costo del producto al momento de la venta (privado)
 
     @property
     def subtotal(self):
         return self.valor_unitario * self.cantidad
+
+
+class FacturaCompra(db.Model):
+    """Factura de compra a un proveedor. Número + proveedor no se repiten: evita cargar dos veces la misma."""
+
+    __tablename__ = "factura_compra"
+    __table_args__ = (UniqueConstraint("proveedor", "numero", name="ux_factura_proveedor_numero"),)
+    id = db.Column(db.Integer, primary_key=True)
+    proveedor = db.Column(db.String(60), nullable=False, default="Trendy")
+    numero = db.Column(db.String(40), nullable=False)
+    fecha = db.Column(db.Date, nullable=False)
+    unidades = db.Column(db.Integer, nullable=False, default=0)
+    total = db.Column(db.Integer, nullable=False, default=0)
+    nota = db.Column(db.String(MAX_NOTA), nullable=False, default="")
+    usuario_id = db.Column(db.Integer, db.ForeignKey("usuario.id"), nullable=True)
+    creado_en = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc))
+    usuario = db.relationship("Usuario")
+    detalles = db.relationship("FacturaCompraDetalle", backref="factura", cascade="all, delete-orphan",
+                               order_by="FacturaCompraDetalle.id")
+
+
+class FacturaCompraDetalle(db.Model):
+    """Cada línea de la factura de compra, tal como se guardó."""
+
+    __tablename__ = "factura_compra_detalle"
+    id = db.Column(db.Integer, primary_key=True)
+    factura_id = db.Column(db.Integer, db.ForeignKey("factura_compra.id"), nullable=False, index=True)
+    producto_id = db.Column(db.Integer, nullable=True, index=True)
+    referencia = db.Column(db.String(30), nullable=False, default="")
+    tono = db.Column(db.String(40), nullable=False, default="")
+    nombre = db.Column(db.String(120), nullable=False)
+    cantidad = db.Column(db.Integer, nullable=False)
+    costo_unitario = db.Column(db.Integer, nullable=False)
+
+    @property
+    def subtotal(self):
+        return self.costo_unitario * self.cantidad
+
+
+class CatalogoItem(db.Model):
+    """Una fila del catálogo mayorista del proveedor (se reemplaza completo al subir uno nuevo)."""
+
+    __tablename__ = "catalogo_proveedor"
+    id = db.Column(db.Integer, primary_key=True)
+    proveedor = db.Column(db.String(60), nullable=False, default="Trendy", index=True)
+    referencia = db.Column(db.String(30), nullable=False, index=True)
+    tono = db.Column(db.String(40), nullable=False, default="")
+    nombre = db.Column(db.String(120), nullable=False)
+    nombre_original = db.Column(db.String(200), nullable=False, default="")
+    sku = db.Column(db.String(60), nullable=False, default="")
+    categoria = db.Column(db.String(40), nullable=False, default="")
+    precio_mayorista = db.Column(db.Integer, nullable=True)
+    cantidad_minima = db.Column(db.String(40), nullable=False, default="")
+    actualizado_en = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc))
+
+    @property
+    def nombre_completo(self):
+        return f"{self.nombre} · Tono {self.tono}" if self.tono else self.nombre
 
 
 @login_manager.user_loader
@@ -255,6 +331,7 @@ TIPOS_MOVIMIENTO = {
     "ajuste": "Conteo físico",
     "venta": "Venta",
     "devolucion": "Devolución",
+    "compra": "Compra (factura)",
 }
 
 
@@ -306,7 +383,32 @@ def migrar_base():
         {c["name"] for c in inspector.get_columns("movimiento_inventario")}
         if inspector.has_table("movimiento_inventario") else set()
     )
+    columnas_detalle = (
+        {c["name"] for c in inspector.get_columns("pedido_detalle")}
+        if inspector.has_table("pedido_detalle") else set()
+    )
     with db.engine.begin() as conexion:
+        nuevas_producto = {
+            "referencia": "VARCHAR(30)",
+            "tono": "VARCHAR(40) NOT NULL DEFAULT ''",
+            "color_tono": "VARCHAR(7)",
+            "categoria": "VARCHAR(40) NOT NULL DEFAULT ''",
+            "costo": "INTEGER",
+        }
+        for columna, tipo in nuevas_producto.items():
+            if columna not in columnas_producto:
+                conexion.execute(text(f"ALTER TABLE producto ADD COLUMN {columna} {tipo}"))
+        conexion.execute(text("CREATE INDEX IF NOT EXISTS ix_producto_referencia ON producto (referencia)"))
+        conexion.execute(text(
+            "CREATE UNIQUE INDEX IF NOT EXISTS ux_producto_ref_tono ON producto (referencia, tono) WHERE referencia IS NOT NULL"
+        ))
+        if columnas_mov and "factura_id" not in columnas_mov:
+            conexion.execute(text("ALTER TABLE movimiento_inventario ADD COLUMN factura_id INTEGER"))
+            conexion.execute(text("CREATE INDEX IF NOT EXISTS ix_movimiento_inventario_factura_id ON movimiento_inventario (factura_id)"))
+        if columnas_mov and "costo_unitario" not in columnas_mov:
+            conexion.execute(text("ALTER TABLE movimiento_inventario ADD COLUMN costo_unitario INTEGER"))
+        if columnas_detalle and "costo_unitario" not in columnas_detalle:
+            conexion.execute(text("ALTER TABLE pedido_detalle ADD COLUMN costo_unitario INTEGER"))
         if "activo" not in columnas_producto:
             conexion.execute(text("ALTER TABLE producto ADD COLUMN activo INTEGER NOT NULL DEFAULT 1"))
         if columnas_mov and "pedido_id" not in columnas_mov:
@@ -477,7 +579,7 @@ def crear_pedido(usuario, lineas, nota, token):
 
     for linea in sorted(lineas, key=lambda l: l["producto"].id):
         producto, cantidad = linea["producto"], linea["cantidad"]
-        producto_id, nombre, valor = producto.id, producto.nombre, producto.valor
+        producto_id, nombre, valor, costo = producto.id, producto.nombre_completo[:120], producto.valor, producto.costo
         saldo = _mover_stock(producto_id, -cantidad, "venta", f"Pedido #{pedido.id}", usuario.id,
                              pedido_id=pedido.id, solo_activos=True)
         if saldo is None:
@@ -487,7 +589,8 @@ def crear_pedido(usuario, lineas, nota, token):
                 return None, f"{nombre} ya no está disponible."
             return None, f"Ya no hay suficientes unidades de {nombre} (quedan {fila.existencias})."
         pedido.detalles.append(
-            PedidoDetalle(producto_id=producto_id, nombre=nombre, valor_unitario=valor, cantidad=cantidad)
+            PedidoDetalle(producto_id=producto_id, nombre=nombre, valor_unitario=valor, cantidad=cantidad,
+                          costo_unitario=costo)
         )
     db.session.commit()
     return pedido, None
@@ -639,6 +742,56 @@ def leer_formulario():
     return datos, errores, valor, foto
 
 
+COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
+
+
+def leer_campos_extra(datos, errores, producto_id=None):
+    """Lee referencia, tono, color, categoría y costo del formulario de producto.
+
+    Agrega lo escrito a `datos` (para volver a mostrarlo) y los problemas a `errores`.
+    Devuelve un dict con los valores listos para guardar.
+    """
+    for campo in ("referencia", "tono", "categoria", "costo", "color_tono"):
+        datos[campo] = request.form.get(campo, "").strip()
+    datos["usar_color"] = request.form.get("usar_color") == "1"
+
+    referencia = normalizar_referencia(datos["referencia"])
+    if referencia is None:
+        errores["referencia"] = "La referencia admite solo letras, números y guiones (ejemplo: LVA2689)."
+    tono = normalizar_tono(datos["tono"])
+    if tono and not referencia:
+        errores.setdefault("tono", "Para indicar un tono, escribe también la referencia del producto.")
+
+    if referencia:
+        repetido = Producto.query.filter(
+            Producto.referencia == referencia,
+            func.lower(Producto.tono) == tono.lower(),
+            Producto.id != (producto_id or 0),
+        ).first()
+        if repetido:
+            que = f"la referencia {referencia} tono {tono}" if tono else f"la referencia {referencia} sin tono"
+            estado = "" if repetido.activo else " (eliminado del menú; puedes reactivarlo desde Inventario)"
+            errores["referencia"] = f"Ya existe un producto con {que}: {repetido.nombre_completo}{estado}."
+
+    categoria = datos["categoria"] if datos["categoria"] in CATEGORIAS else ""
+
+    color = None
+    if datos["usar_color"]:
+        if COLOR_RE.match(datos["color_tono"]):
+            color = datos["color_tono"].upper()
+        else:
+            errores["color_tono"] = "Elige un color válido para el tono."
+
+    costo = None
+    if datos["costo"]:
+        costo = interpretar_valor(datos["costo"])
+        if costo is None:
+            errores["costo"] = "Escribe el costo solo con números, mayor que cero (ejemplo: 7500 o 7.500)."
+
+    return {"referencia": referencia or None, "tono": tono, "categoria": categoria,
+            "color_tono": color, "costo": costo}
+
+
 def avisar_errores(foto):
     if foto is not None:
         flash("Revisa el formulario. Vuelve a elegir la foto, porque el navegador no la conserva.", "error")
@@ -673,8 +826,11 @@ def buscar_productos(consulta):
     if not buscado:
         return []
     todos = Producto.query.filter(Producto.activo.is_(True)).order_by(Producto.id).all()
-    exactos = [p for p in todos if normalizar(p.nombre) == buscado]
-    return exactos or [p for p in todos if buscado in normalizar(p.nombre)]
+    por_referencia = [p for p in todos if p.referencia and normalizar(p.referencia) == buscado]
+    if por_referencia:
+        return por_referencia
+    exactos = [p for p in todos if normalizar(p.nombre_completo) == buscado]
+    return exactos or [p for p in todos if buscado in normalizar(p.nombre_completo)]
 
 
 CORREO_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
@@ -1066,6 +1222,7 @@ def crear():
 
     if request.method == "POST":
         datos, errores, valor, foto = leer_formulario()
+        extra = leer_campos_extra(datos, errores)
         datos["existencias"] = request.form.get("existencias", "").strip()
         existencias = interpretar_existencias(datos["existencias"])
         if existencias is None:
@@ -1080,19 +1237,30 @@ def crear():
                 descripcion=datos["descripcion"],
                 imagen=guardar_foto(foto) if foto else None,
                 existencias=existencias,
+                **extra,
             )
             if existencias > 0:
                 producto.movimientos.append(
                     Movimiento(tipo="inicial", cantidad=existencias, saldo=existencias,
-                               nota="Existencias iniciales al crear el producto", usuario_id=current_user.id)
+                               nota="Existencias iniciales al crear el producto", usuario_id=current_user.id,
+                               costo_unitario=extra["costo"])
                 )
             db.session.add(producto)
-            db.session.commit()
-            flash(f"Producto creado: {datos['nombre']}.", "success")
+            try:
+                db.session.commit()
+            except IntegrityError:  # otro administrador creó la misma referencia y tono al mismo tiempo
+                db.session.rollback()
+                if producto.imagen:
+                    borrar_foto(producto.imagen)
+                flash("Ya existe un producto con esa referencia y ese tono. Revisa el inventario.", "error")
+                return render_template("producto_form.html", modo="crear", producto=None, errores=errores,
+                                       datos=datos, categorias=CATEGORIAS)
+            flash(f"Producto creado: {producto.nombre_completo}.", "success")
             return redirect(url_for("inicio"))
         avisar_errores(foto)
 
-    return render_template("producto_form.html", modo="crear", producto=None, errores=errores, datos=datos)
+    return render_template("producto_form.html", modo="crear", producto=None, errores=errores, datos=datos,
+                           categorias=CATEGORIAS)
 
 
 @app.route("/productos/editar")
@@ -1118,25 +1286,42 @@ def editar_producto(producto_id):
         "nombre": producto.nombre,
         "valor": str(producto.valor),
         "descripcion": producto.descripcion,
+        "referencia": producto.referencia or "",
+        "tono": producto.tono or "",
+        "categoria": producto.categoria or "",
+        "costo": str(producto.costo) if producto.costo else "",
+        "color_tono": producto.color_tono or "",
+        "usar_color": bool(producto.color_tono),
     }
 
     if request.method == "POST":
         datos, errores, valor, foto = leer_formulario()
+        extra = leer_campos_extra(datos, errores, producto_id=producto.id)
         if not errores:
             imagen_anterior = producto.imagen
             producto.nombre = datos["nombre"]
             producto.valor = valor
             producto.descripcion = datos["descripcion"]
-            if foto:
-                producto.imagen = guardar_foto(foto)
-            db.session.commit()
+            for campo, valor_extra in extra.items():
+                setattr(producto, campo, valor_extra)
+            nueva_imagen = guardar_foto(foto) if foto else None
+            if nueva_imagen:
+                producto.imagen = nueva_imagen
+            try:
+                db.session.commit()
+            except IntegrityError:
+                db.session.rollback()
+                borrar_foto(nueva_imagen)
+                flash("Ya existe un producto con esa referencia y ese tono. Revisa el inventario.", "error")
+                return redirect(url_for("editar_producto", producto_id=producto_id))
             if foto:
                 borrar_foto(imagen_anterior)
-            flash(f"Cambios guardados: {datos['nombre']}.", "success")
+            flash(f"Cambios guardados: {producto.nombre_completo}.", "success")
             return redirect(url_for("inicio"))
         avisar_errores(foto)
 
-    return render_template("producto_form.html", modo="editar", producto=producto, errores=errores, datos=datos)
+    return render_template("producto_form.html", modo="editar", producto=producto, errores=errores, datos=datos,
+                           categorias=CATEGORIAS)
 
 
 @app.route("/productos/<int:producto_id>/eliminar", methods=["GET", "POST"])
@@ -1320,6 +1505,86 @@ def inventario_excel():
     )
 
 
+PROVEEDOR_PRINCIPAL = "Trendy"
+
+
+def orden_tono(tono):
+    """Para ordenar: '' primero, luego #1, #2 … #10 por número, y al final los tonos con nombre."""
+    if not tono:
+        return (0, 0, "")
+    m = re.match(r"^#(\d+(?:\.\d+)?)$", tono)
+    return (1, float(m.group(1)), "") if m else (2, 0, tono.lower())
+
+
+@app.route("/inventario/catalogo", methods=["GET", "POST"])
+@admin_requerido
+def catalogo_proveedor():
+    """Catálogo mayorista del proveedor: se sube en Excel y sirve de guía para importar facturas."""
+    if request.method == "POST":
+        archivo = request.files.get("catalogo")
+        if not (archivo and archivo.filename):
+            flash("Elige el archivo de Excel del catálogo.", "error")
+            return redirect(url_for("catalogo_proveedor"))
+        if extension_de(archivo.filename) != "xlsx":
+            flash("El catálogo debe ser un archivo de Excel (.xlsx).", "error")
+            return redirect(url_for("catalogo_proveedor"))
+        try:
+            productos, omitidos = leer_catalogo(archivo.stream)
+        except CatalogoInvalido as error:
+            flash(str(error), "error")
+            return redirect(url_for("catalogo_proveedor"))
+        if not productos:
+            flash("No encontré productos con referencia en ese archivo. No se cambió el catálogo.", "error")
+            return redirect(url_for("catalogo_proveedor"))
+
+        # Se reemplaza el catálogo completo del proveedor en una sola transacción.
+        CatalogoItem.query.filter_by(proveedor=PROVEEDOR_PRINCIPAL).delete()
+        vistos = set()
+        repetidos = 0
+        for item in productos:
+            clave = (item["referencia"], item["tono"].lower())
+            if clave in vistos:  # el catálogo a veces trae la misma fila dos veces
+                repetidos += 1
+                continue
+            vistos.add(clave)
+            db.session.add(CatalogoItem(proveedor=PROVEEDOR_PRINCIPAL, **item))
+        db.session.commit()
+        mensaje = f"Catálogo actualizado: {len(vistos)} productos de {PROVEEDOR_PRINCIPAL}."
+        if repetidos:
+            mensaje += f" Se ignoraron {repetidos} filas repetidas."
+        flash(mensaje, "success")
+        if omitidos:
+            flash(f"{len(omitidos)} filas no tenían una referencia reconocible y no se cargaron: "
+                  + "; ".join(omitidos[:5]) + ("…" if len(omitidos) > 5 else ""), "error")
+        return redirect(url_for("catalogo_proveedor"))
+
+    consulta = request.args.get("q", "").strip()[:60]
+    total = CatalogoItem.query.filter_by(proveedor=PROVEEDOR_PRINCIPAL).count()
+    actualizado = db.session.execute(
+        select(func.max(CatalogoItem.actualizado_en)).where(CatalogoItem.proveedor == PROVEEDOR_PRINCIPAL)
+    ).scalar()
+    resultados = []
+    if consulta:
+        buscado = normalizar(consulta)
+        todos = sorted(CatalogoItem.query.filter_by(proveedor=PROVEEDOR_PRINCIPAL).all(),
+                       key=lambda c: (c.referencia, orden_tono(c.tono)))
+        resultados = [
+            c for c in todos
+            if buscado in normalizar(c.referencia) or buscado in normalizar(c.nombre_completo)
+        ][:60]
+        # ¿Cuáles ya están en el inventario? (misma referencia y tono)
+        en_inventario = {
+            (p.referencia, (p.tono or "").lower())
+            for p in Producto.query.filter(Producto.referencia.in_({c.referencia for c in resultados})).all()
+        } if resultados else set()
+        for c in resultados:
+            c.en_inventario = (c.referencia, c.tono.lower()) in en_inventario
+    return render_template(
+        "catalogo.html", total=total, actualizado=actualizado, consulta=consulta,
+        resultados=resultados, proveedor=PROVEEDOR_PRINCIPAL,
+    )
+
+
 @app.errorhandler(CSRFError)
 def csrf_invalido(_error):
     return render_template("400.html"), 400
@@ -1332,7 +1597,7 @@ def sin_permiso(_error):
 
 @app.errorhandler(413)
 def peticion_muy_grande(_error):
-    flash("La imagen supera el tamaño permitido (2 MB). Elige una más liviana.", "error")
+    flash("El archivo supera el tamaño permitido (fotos hasta 2 MB, otros archivos hasta 3 MB). Elige uno más liviano.", "error")
     return redirect(request.url)
 
 

@@ -34,7 +34,7 @@
         <span>{{ p.nombre[0] }}</span>
       {% endif %}
     </a>
-    <h2><a href="{{ url_for('ver_producto', producto_id=p.id) }}">{{ p.nombre }}</a></h2>
+    <h2><a href="{{ url_for('ver_producto', producto_id=p.id) }}">{{ p.nombre_completo }}</a></h2>
     <p class="precio">{{ p.valor | pesos }}</p>
     {% if p.descripcion %}<p class="descripcion">{{ p.descripcion }}</p>{% endif %}
     {% if p.existencias <= 0 %}
@@ -46,7 +46,7 @@
       <input type="hidden" name="q" value="{{ consulta }}">
       <button type="submit" class="boton-agregar">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="20" r="1.4"/><circle cx="18" cy="20" r="1.4"/><path d="M2 3h3l2.6 12.2a1 1 0 0 0 1 .8h9.2a1 1 0 0 0 1-.8L21 7H6"/></svg>
-        Agregar<span class="solo-lectores"> {{ p.nombre }} al carrito</span>
+        Agregar<span class="solo-lectores"> {{ p.nombre_completo }} al carrito</span>
       </button>
     </form>
     {% endif %}

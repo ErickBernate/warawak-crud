@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block titulo %}{{ producto.nombre }} · Yomy Toromy{% endblock %}
+{% block titulo %}{{ producto.nombre_completo }} · Yomy Toromy{% endblock %}
 {% block menu %}{% include "_encabezado_publico.html" %}{% endblock %}
 
 {% block contenido %}
@@ -9,14 +9,14 @@
 <section class="detalle">
   <div class="detalle-foto">
     {% if producto.imagen %}
-      <img src="{{ url_for('static', filename='img/productos/' ~ producto.imagen) }}" alt="{{ producto.nombre }}">
+      <img src="{{ url_for('static', filename='img/productos/' ~ producto.imagen) }}" alt="{{ producto.nombre_completo }}">
     {% else %}
       <span aria-hidden="true">{{ producto.nombre[0] }}</span>
     {% endif %}
   </div>
 
   <div class="detalle-info">
-    <h1>{{ producto.nombre }}</h1>
+    <h1>{{ producto.nombre_completo }}</h1>
     <p class="detalle-precio">{{ producto.valor | pesos }}</p>
     {% if producto.descripcion %}<p class="detalle-descripcion">{{ producto.descripcion }}</p>{% endif %}
 

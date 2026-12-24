@@ -20,8 +20,47 @@
         {% if errores.nombre %}<p class="error" id="error-nombre">{{ errores.nombre }}</p>{% endif %}
       </div>
 
+      <div class="fila-2">
+        <div class="grupo">
+          <label for="referencia">Referencia <span class="opcional">(opcional)</span></label>
+          <input class="campo" type="text" id="referencia" name="referencia" maxlength="30" autocomplete="off"
+                 value="{{ datos.get('referencia', '') }}" placeholder="Ej. LVA2689"
+                 {% if errores.referencia %}aria-invalid="true" aria-describedby="error-referencia"{% endif %}>
+          {% if errores.referencia %}<p class="error" id="error-referencia">{{ errores.referencia }}</p>{% endif %}
+        </div>
+        <div class="grupo">
+          <label for="tono">Tono <span class="opcional">(opcional)</span></label>
+          <input class="campo" type="text" id="tono" name="tono" maxlength="40" autocomplete="off"
+                 value="{{ datos.get('tono', '') }}" placeholder="Ej. 4 o Café"
+                 aria-describedby="ayuda-tono{% if errores.tono %} error-tono{% endif %}"
+                 {% if errores.tono %}aria-invalid="true"{% endif %}>
+          {% if errores.tono %}<p class="error" id="error-tono">{{ errores.tono }}</p>{% endif %}
+        </div>
+      </div>
+      <p class="ayuda ayuda-izq ayuda-fila" id="ayuda-tono">Cada tono es un producto distinto, con sus propias existencias. «TONO 04», «#4» y «4» se guardan igual: #4.</p>
+
+      <div class="fila-2">
+        <div class="grupo">
+          <label for="categoria">Categoría</label>
+          <select class="campo campo-select" id="categoria" name="categoria">
+            <option value="">Sin categoría</option>
+            {% for c in categorias %}<option value="{{ c }}" {% if datos.get('categoria') == c %}selected{% endif %}>{{ c }}</option>{% endfor %}
+          </select>
+        </div>
+        <div class="grupo">
+          <span class="etiqueta-estatica" id="etiqueta-color">Color del tono</span>
+          <div class="fila-color">
+            <input type="checkbox" id="usar_color" name="usar_color" value="1" {% if datos.get('usar_color') %}checked{% endif %}>
+            <label for="usar_color" class="etiqueta-check">Usar color</label>
+            <input type="color" id="color_tono" name="color_tono" value="{{ datos.get('color_tono') or '#B3263A' }}"
+                   aria-labelledby="etiqueta-color" {% if errores.color_tono %}aria-invalid="true" aria-describedby="error-color"{% endif %}>
+          </div>
+          {% if errores.color_tono %}<p class="error" id="error-color">{{ errores.color_tono }}</p>{% endif %}
+        </div>
+      </div>
+
       <div class="grupo">
-        <label for="valor">Valor</label>
+        <label for="valor">Precio de venta</label>
         <div class="campo-moneda {% if errores.valor %}con-error{% endif %}">
           <span aria-hidden="true">$</span>
           <input type="text" id="valor" name="valor" inputmode="numeric" autocomplete="off"
@@ -29,6 +68,19 @@
                  {% if errores.valor %}aria-invalid="true" aria-describedby="error-valor"{% endif %}>
         </div>
         {% if errores.valor %}<p class="error" id="error-valor">{{ errores.valor }}</p>{% endif %}
+      </div>
+
+      <div class="grupo">
+        <label for="costo">Costo de compra <span class="opcional">(privado)</span></label>
+        <div class="campo-moneda {% if errores.costo %}con-error{% endif %}">
+          <span aria-hidden="true">$</span>
+          <input type="text" id="costo" name="costo" inputmode="numeric" autocomplete="off"
+                 value="{{ datos.get('costo', '') }}"
+                 aria-describedby="ayuda-costo{% if errores.costo %} error-costo{% endif %}"
+                 {% if errores.costo %}aria-invalid="true"{% endif %}>
+        </div>
+        <p class="ayuda ayuda-izq" id="ayuda-costo">Lo que te costó cada unidad. Solo lo ves tú: nunca se muestra a los clientes.</p>
+        {% if errores.costo %}<p class="error" id="error-costo">{{ errores.costo }}</p>{% endif %}
       </div>
 
       <div class="grupo">
