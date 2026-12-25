@@ -5,3 +5,7 @@ instance/
 *.db
 .env
 static/img/productos/
+
+# Excel del catálogo del proveedor (precios mayoristas): no se suben a GitHub
+*.xlsx
+~$*

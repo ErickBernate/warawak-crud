@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block titulo %}Leyendo factura {{ borrador.numero }} · Yomy Toromy{% endblock %}
+{% block menu %}{% include "_menu.html" %}{% endblock %}
+
+{% block contenido %}
+<h1 class="titulo-pagina titulo-izquierda">Leyendo la factura {{ borrador.numero }}</h1>
+{% include "_avisos.html" %}
+
+<section class="formulario-movimiento lectura">
+  <p class="paso-texto">La app lee cada página varias veces y se queda con la mejor lectura. No cierres esta página: al terminar pasa sola a la revisión.</p>
+  <label for="progreso-lectura" class="solo-lectores">Progreso de la lectura</label>
+  <progress id="progreso-lectura" max="{{ total_pasos }}" value="{{ hechos }}">{{ hechos }} de {{ total_pasos }}</progress>
+  <p class="paso-texto" id="texto-progreso" role="status" aria-live="polite">Paso {{ hechos }} de {{ total_pasos }} ({{ borrador.paginas }} página{{ 's' if borrador.paginas != 1 }}).</p>
+
+  <form method="post" action="{{ url_for('factura_leer_paso', borrador_id=borrador_id) }}" id="form-leer">
+    {% include "_csrf.html" %}
+    <noscript>
+      <p class="paso-texto">Tu navegador tiene JavaScript apagado: pulsa el botón para leer cada paso.</p>
+      <button type="submit" class="boton-rojo">Seguir leyendo</button>
+    </noscript>
+  </form>
+  <form method="post" action="{{ url_for('factura_revisar', borrador_id=borrador_id) }}" class="botones-paso">
+    {% include "_csrf.html" %}
+    <button type="submit" name="accion" value="descartar" class="boton-gris boton-grande">Cancelar</button>
+  </form>
+</section>
+<script src="{{ url_for('static', filename='js/factura_leyendo.js') }}"></script>
+{% endblock %}

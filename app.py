@@ -8,7 +8,8 @@ import uuid
 from datetime import date, datetime, timedelta, timezone
 from functools import wraps
 
-from flask import Flask, abort, flash, redirect, render_template, request, send_file, session, url_for
+from flask import Flask, abort, flash, jsonify, redirect, render_template, request, send_file, session, url_for
+from PIL import Image
 from flask_login import (
     LoginManager,
     UserMixin,
@@ -24,7 +25,8 @@ from sqlalchemy.exc import IntegrityError
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from catalogo import CATEGORIAS, CatalogoInvalido, leer_catalogo, normalizar_referencia, normalizar_tono
-from factura import FacturaIlegible, leer_factura, tesseract_disponible
+from factura import (PASADAS, FacturaIlegible, leer_archivo, leer_texto, lectura_perfecta,
+                     resultado_de_textos, tesseract_disponible)
 from reporte_inventario import construir_reporte
 
 app = Flask(__name__)
@@ -1663,8 +1665,14 @@ def leer_borrador(borrador_id):
 
 def borrar_borrador(borrador_id):
     ruta = _ruta_borrador(borrador_id)
-    if ruta and os.path.isfile(ruta):
-        os.remove(ruta)
+    if not ruta:
+        return
+    for nombre in os.listdir(CARPETA_BORRADORES) if os.path.isdir(CARPETA_BORRADORES) else []:
+        if nombre.startswith(borrador_id):  # el borrador y sus imágenes de páginas
+            try:
+                os.remove(os.path.join(CARPETA_BORRADORES, nombre))
+            except OSError:
+                pass
 
 
 def limpiar_borradores_viejos(dias=3):
@@ -1809,6 +1817,82 @@ def leer_filas_del_formulario():
     return filas
 
 
+def filas_para_borrador(filas):
+    vacia = {"referencia": "", "tono": "", "nombre": "", "cantidad": "", "costo": "", "precio": ""}
+    return [
+        {
+            "referencia": f["referencia"], "tono": f["tono"], "nombre": "",
+            "nombre_factura": f.get("nombre_factura", ""),
+            "cantidad": str(f["cantidad"] or ""), "costo": str(f["costo"] or ""), "precio": "",
+            "avisos": f["avisos"], "texto_leido": f.get("texto_leido", ""),
+            "original": {"referencia": f["referencia"], "tono": f["tono"],
+                         "cantidad": str(f["cantidad"] or ""), "costo": str(f["costo"] or "")},
+        }
+        for f in filas
+    ] or [vacia]
+
+
+def _ruta_pagina(borrador_id, numero):
+    return os.path.join(CARPETA_BORRADORES, f"{borrador_id}-p{numero}.png")
+
+
+def _terminar_lectura(borrador_id, borrador, textos):
+    """Con los textos ya leídos, arma las filas de la revisión y borra las imágenes temporales."""
+    filas, total = resultado_de_textos(textos, catalogo_como_lista())
+    borrador.update(estado="revisar", filas=filas_para_borrador(filas), total_factura=total)
+    borrador.pop("textos", None)
+    guardar_borrador(borrador_id, borrador)
+    for numero in range(borrador.get("paginas", 0)):
+        ruta = _ruta_pagina(borrador_id, numero)
+        if os.path.isfile(ruta):
+            os.remove(ruta)
+    if len(filas) < 3:
+        flash("Se leyeron muy pocas líneas. Si la imagen es pequeña o borrosa, escanéala de nuevo "
+              "(de frente y con buena luz) o completa las líneas a mano.", "error")
+    else:
+        flash(f"Leí {len(filas)} líneas de la factura. Revisa las marcadas antes de guardar.", "success")
+
+
+@app.route("/inventario/facturas/borrador/<borrador_id>/leer", methods=["POST"])
+@admin_requerido
+def factura_leer_paso(borrador_id):
+    """Lee UNA página con UNA forma de lectura. La pantalla de progreso llama esto hasta terminar,
+    así ninguna petición se acerca al límite de tiempo del servidor."""
+    quiere_json = request.headers.get("X-Requested-With") == "fetch"
+    borrador = leer_borrador(borrador_id)
+    destino = url_for("factura_revisar", borrador_id=borrador_id)
+    if borrador is None or borrador.get("estado") != "leyendo":
+        return jsonify(listo=True, redirigir=destino) if quiere_json else redirect(destino)
+
+    textos = borrador["textos"]
+    pendiente = next(((k, j) for k, pasada in enumerate(textos) for j, t in enumerate(pasada) if t is None), None)
+    try:
+        if pendiente:
+            k, j = pendiente
+            with Image.open(_ruta_pagina(borrador_id, j)) as imagen:
+                textos[k][j] = leer_texto(imagen, PASADAS[k])
+            borrador["textos"] = textos
+            guardar_borrador(borrador_id, borrador)
+            # Si la primera lectura ya salió perfecta, no hace falta leer las otras dos veces.
+            if k == 0 and all(t is not None for t in textos[0]):
+                filas, total = resultado_de_textos([textos[0]], catalogo_como_lista())
+                if lectura_perfecta(filas, total):
+                    _terminar_lectura(borrador_id, borrador, [textos[0]])
+                    return jsonify(listo=True, redirigir=destino) if quiere_json else redirect(destino)
+        if all(t is not None for pasada in textos for t in pasada):
+            _terminar_lectura(borrador_id, borrador, textos)
+            return jsonify(listo=True, redirigir=destino) if quiere_json else redirect(destino)
+    except (FacturaIlegible, OSError) as error:
+        borrar_borrador(borrador_id)
+        flash(f"No se pudo leer la factura: {error}", "error")
+        fin = url_for("factura_importar")
+        return jsonify(listo=True, redirigir=fin) if quiere_json else redirect(fin)
+
+    hechos = sum(1 for pasada in textos for t in pasada if t is not None)
+    total_pasos = sum(len(pasada) for pasada in textos)
+    return jsonify(listo=False, hechos=hechos, total=total_pasos) if quiere_json else redirect(destino)
+
+
 @app.route("/inventario/facturas")
 @admin_requerido
 def facturas():
@@ -1862,41 +1946,35 @@ def factura_importar():
                 errores["archivo"] = "La factura debe ser PDF, JPG o PNG."
 
         if not errores:
-            filas, total, paginas, aviso_lectura = [], None, 0, None
+            imagenes, texto_digital = [], ""
             if not manual:
                 try:
-                    filas, total, paginas = leer_factura(archivo.read(), archivo.filename, catalogo_como_lista())
+                    imagenes, texto_digital = leer_archivo(archivo.read(), archivo.filename)
                 except FacturaIlegible as error:
                     errores["archivo"] = str(error)
-                if not errores and len(filas) < 3:
-                    aviso_lectura = ("Se leyeron muy pocas líneas. Si la imagen es pequeña o borrosa, escanéala de nuevo "
-                                     "(de frente y con buena luz) o completa las líneas a mano.")
+                if not errores and not imagenes and not texto_digital:
+                    errores["archivo"] = "No encontré imágenes ni texto en el archivo."
             if not errores:
                 limpiar_borradores_viejos()
                 borrador_id = uuid.uuid4().hex
-                guardar_borrador(borrador_id, {
-                    "usuario_id": current_user.id,
-                    "numero": datos["numero"],
-                    "fecha": fecha.isoformat(),
-                    "total_factura": total,
-                    "paginas": paginas,
-                    "manual": manual,
-                    "filas": [
-                        {
-                            "referencia": f["referencia"], "tono": f["tono"], "nombre": "",
-                            "nombre_factura": f.get("nombre_factura", ""),
-                            "cantidad": str(f["cantidad"] or ""), "costo": str(f["costo"] or ""), "precio": "",
-                            "avisos": f["avisos"], "texto_leido": f.get("texto_leido", ""),
-                            "original": {"referencia": f["referencia"], "tono": f["tono"],
-                                         "cantidad": str(f["cantidad"] or ""), "costo": str(f["costo"] or "")},
-                        }
-                        for f in filas
-                    ] or [{"referencia": "", "tono": "", "nombre": "", "cantidad": "", "costo": "", "precio": ""}],
-                })
-                if aviso_lectura:
-                    flash(aviso_lectura, "error")
-                elif not manual:
-                    flash(f"Leí {len(filas)} líneas de la factura. Revisa las marcadas en amarillo antes de guardar.", "success")
+                borrador = {
+                    "usuario_id": current_user.id, "numero": datos["numero"], "fecha": fecha.isoformat(),
+                    "total_factura": None, "paginas": 0, "manual": manual, "estado": "revisar",
+                    "filas": filas_para_borrador([]),
+                }
+                if texto_digital:  # PDF hecho por computador: el texto ya viene, se procesa de una vez
+                    borrador["paginas"] = 1
+                    guardar_borrador(borrador_id, borrador)
+                    _terminar_lectura(borrador_id, borrador, [[texto_digital]])
+                elif imagenes:  # escaneo o foto: se guardan las páginas y se leen por pasos
+                    os.makedirs(CARPETA_BORRADORES, exist_ok=True)
+                    for numero, imagen in enumerate(imagenes):
+                        imagen.convert("L").save(_ruta_pagina(borrador_id, numero), format="PNG")
+                    borrador.update(estado="leyendo", paginas=len(imagenes),
+                                    textos=[[None] * len(imagenes) for _ in PASADAS])
+                    guardar_borrador(borrador_id, borrador)
+                else:
+                    guardar_borrador(borrador_id, borrador)
                 return redirect(url_for("factura_revisar", borrador_id=borrador_id))
 
     return render_template(
@@ -1915,6 +1993,8 @@ def factura_revisar(borrador_id):
 
     if request.method == "POST":
         accion = request.form.get("accion", "revisar")
+        if borrador.get("estado") == "leyendo" and accion != "descartar":
+            return redirect(url_for("factura_revisar", borrador_id=borrador_id))
         if accion == "descartar":
             borrar_borrador(borrador_id)
             flash("Importación descartada. No se guardó nada.", "success")
@@ -1944,6 +2024,13 @@ def factura_revisar(borrador_id):
                 return guardar_factura(borrador_id, borrador, filas)
         return redirect(url_for("factura_revisar", borrador_id=borrador_id))
 
+    if borrador.get("estado") == "leyendo":
+        textos = borrador["textos"]
+        return render_template(
+            "factura_leyendo.html", borrador=borrador, borrador_id=borrador_id,
+            hechos=sum(1 for pasada in textos for t in pasada if t is not None),
+            total_pasos=sum(len(pasada) for pasada in textos),
+        )
     filas, resumen = preparar_revision(borrador)
     return render_template("factura_revisar.html", borrador=borrador, borrador_id=borrador_id,
                            filas=filas, resumen=resumen, max_filas=MAX_FILAS_FACTURA)

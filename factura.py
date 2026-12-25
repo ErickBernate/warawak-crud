@@ -11,6 +11,7 @@ No depende de app.py. Devuelve filas para la pantalla de revisión, donde la per
 """
 import difflib
 import io
+import os
 import re
 import shutil
 import subprocess
@@ -100,9 +101,11 @@ def leer_texto(imagen, pasada=None, idioma="spa"):
     buffer = io.BytesIO()
     preparar(imagen, pasada["radio"], pasada["umbral"], pasada["suavizar"]).save(buffer, format="PNG")
     try:
+        # Un solo hilo: en servidores compartidos (PythonAnywhere) varios hilos lo vuelven muy lento.
+        entorno = dict(os.environ, OMP_THREAD_LIMIT="1")
         resultado = subprocess.run(
             ["tesseract", "-", "-", "-l", idioma, "--psm", str(pasada["psm"])],
-            input=buffer.getvalue(), capture_output=True, timeout=120,
+            input=buffer.getvalue(), capture_output=True, timeout=240, env=entorno,
         )
     except subprocess.TimeoutExpired as error:
         raise FacturaIlegible("La lectura tardó demasiado. Intenta con un escaneo más pequeño.") from error
@@ -328,6 +331,21 @@ def revisar_tonos(filas, catalogo):
             fila["avisos"].append("Esta referencia y tono ya aparecen en otra línea: revisa si se repitió o si el tono es otro.")
         vistas[clave] = True
     return filas
+
+
+def lectura_perfecta(filas, total):
+    """True si una sola lectura ya no deja dudas: todas las líneas cuadran y la suma da el total."""
+    if not filas or total is None:
+        return False
+    suma = sum((f["cantidad"] or 0) * (f["costo"] or 0) for f in filas)
+    return suma == total and all(f["puntaje"] >= 6 and not f["avisos"] for f in filas)
+
+
+def resultado_de_textos(textos_por_pasada, catalogo):
+    """textos_por_pasada: [[texto página 1, texto página 2...], ...] -> (filas, total)."""
+    resultados = [interpretar(textos, catalogo) for textos in textos_por_pasada if textos]
+    filas, total = combinar_pasadas(resultados) if len(resultados) > 1 else resultados[0]
+    return revisar_tonos(filas, catalogo), total
 
 
 def leer_factura(datos, nombre_archivo, catalogo):
