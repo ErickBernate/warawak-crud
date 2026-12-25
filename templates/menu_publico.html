@@ -36,7 +36,6 @@
     </a>
     <h2><a href="{{ url_for('ver_producto', producto_id=p.id) }}">{{ p.nombre_completo }}</a></h2>
     <p class="precio">{{ p.valor | pesos }}</p>
-    {% if p.descripcion %}<p class="descripcion">{{ p.descripcion }}</p>{% endif %}
     {% if p.existencias <= 0 %}
     <p class="etiqueta-agotado">Agotado</p>
     {% elif mostrar_carrito %}
