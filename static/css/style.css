@@ -98,7 +98,9 @@ a { color: inherit; }
   background: var(--rosa); color: var(--tinta); font-size: .95rem; text-decoration: none;
 }
 a.boton-editar:hover { background: var(--rosa-hover); }
-.producto h2 { font-size: .85rem; font-weight: 600; margin: 18px 0 4px; max-width: 170px; }
+/* Todas las tarjetas de una fila miden lo mismo: el nombre siempre ocupa dos renglones
+   y el botón queda abajo, así precios y botones quedan alineados aunque los nombres sean de distinto largo. */
+.producto h2 { font-size: .85rem; font-weight: 600; line-height: 1.35; min-height: 2.7em; margin: 18px 0 4px; max-width: 170px; }
 .precio { margin: 0; font-size: .85rem; font-weight: 600; }
 .vacio { text-align: center; color: #555; }
 .titulo-pagina { font-size: 1.6rem; font-weight: 500; text-align: center; margin: 4px 0 28px; }
@@ -231,7 +233,12 @@ a.boton-editar:hover { background: var(--rosa-hover); }
 .icono-cuenta:hover { background: #e4e4e4; }
 .saludo { font-size: .95rem; }
 .titulo-menu { margin: 14px 0 26px; font-size: 1.6rem; font-weight: 500; }
-.productos-publicos { align-items: start; }
+.productos-publicos { align-items: stretch; }
+.productos-publicos .producto .form-agregar,
+.productos-publicos .producto .etiqueta-agotado { margin-top: auto; }
+.productos-publicos .producto .precio { margin-bottom: 12px; }
+.productos-publicos .producto .boton-agregar,
+.productos-publicos .producto .etiqueta-agotado { min-height: 40px; box-sizing: border-box; display: inline-flex; align-items: center; }
 .productos-publicos .producto h2 { margin-top: 14px; }
 .producto .descripcion { margin: 8px 0 0; max-width: 180px; font-size: .8rem; line-height: 1.45; color: #555; white-space: pre-line; overflow-wrap: anywhere; }
 
