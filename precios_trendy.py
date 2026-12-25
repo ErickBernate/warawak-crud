@@ -1,11 +1,11 @@
-"""Agrega al Excel del catálogo de Trendy el PRECIO PÚBLICO de la tienda oficial.
+"""Agrega al Excel del catálogo de Trendy el PRECIO PÚBLICO y la IMAGEN (foto del tono) de la tienda oficial.
 
 Se corre en TU COMPUTADOR (PythonAnywhere gratuito no puede conectarse a la tienda):
 
     python precios_trendy.py "ruta\\del\\catalogo.xlsx"
 
-Crea una copia llamada "<nombre> con precios.xlsx" en la misma carpeta, con la columna
-PRECIO PÚBLICO llena. Esa copia es la que subes en Inventario > Catálogo del proveedor.
+Crea una copia llamada "<nombre> con precios.xlsx" en la misma carpeta, con las columnas
+PRECIO PÚBLICO e IMAGEN llenas. Esa copia es la que subes en Inventario > Catálogo del proveedor.
 
 Empareja cada fila primero por el ID VTEX y, si no lo encuentra, por referencia + tono.
 No cambia el archivo original.
@@ -26,6 +26,7 @@ TIENDA = "https://www.maquillajetrendyshop.com"
 POR_PAGINA = 50          # la tienda entrega máximo 50 productos por consulta
 TOPE = 2500              # la tienda no deja pasar de este número de resultados
 TITULO_COLUMNA = "PRECIO PÚBLICO"
+TITULO_IMAGEN = "IMAGEN"
 
 
 def consultar(desde, hasta, intentos=3):
@@ -59,8 +60,17 @@ def precio_de(item):
     return None
 
 
+def imagen_de(item):
+    """Primera foto del SKU (la del tono), como dirección https."""
+    for imagen in item.get("images") or []:
+        url = str(imagen.get("imageUrl") or "")
+        if url.startswith("https://"):
+            return url.split("?")[0]
+    return None
+
+
 def descargar_precios():
-    """Devuelve (por_id, por_referencia, cantidad_de_skus)."""
+    """Devuelve (por_id, por_referencia): cada uno lleva a (precio, imagen)."""
     por_id, por_ref = {}, {}
     desde = 0
     while desde < TOPE:
@@ -74,13 +84,14 @@ def descargar_precios():
                 precio = precio_de(item)
                 if precio is None:
                     continue
+                dato = (precio, imagen_de(item))
                 item_id = _entero(item.get("itemId"))
                 if item_id:
-                    por_id[item_id] = precio
+                    por_id[item_id] = dato
                 codigo = next((r.get("Value") for r in item.get("referenceId") or [] if r.get("Value")), "")
                 ref, tono = referencia_de_tienda(codigo, f"{producto.get('productName', '')} {item.get('name', '')}")
                 if ref:
-                    por_ref.setdefault((ref, tono.lower()), precio)
+                    por_ref.setdefault((ref, tono.lower()), dato)
         if len(productos) < POR_PAGINA:
             break
         desde += POR_PAGINA
@@ -115,14 +126,18 @@ def main():
     if columnas is None:
         raise SystemExit("No encontré la columna «NOMBRE Y REFERENCIA DEL PRODUCTO» en la primera hoja.")
 
-    if "precio_publico" in columnas:
-        col_precio = columnas["precio_publico"] + 1
-    else:
+    def columna(clave, titulo, ancho):
+        if clave in columnas:
+            return columnas[clave] + 1
         ocupadas = [c.column for c in hoja[fila_titulos] if c.value not in (None, "")]
-        col_precio = max(ocupadas) + 1
-        celda = hoja.cell(row=fila_titulos, column=col_precio, value=TITULO_COLUMNA)
+        numero = max(ocupadas) + 1
+        celda = hoja.cell(row=fila_titulos, column=numero, value=titulo)
         celda.font = Font(bold=True)
-        hoja.column_dimensions[celda.column_letter].width = 18
+        hoja.column_dimensions[celda.column_letter].width = ancho
+        return numero
+
+    col_precio = columna("precio_publico", TITULO_COLUMNA, 18)
+    col_imagen = columna("imagen", TITULO_IMAGEN, 40)
 
     por_id_ok = por_ref_ok = 0
     sin_precio = []
@@ -133,16 +148,17 @@ def main():
         nombre = " ".join(str(valor("nombre") or "").split())
         if not nombre:
             continue
-        precio = None
+        precio = imagen = None
         vtex = _entero(valor("vtex"))
         if vtex and vtex in por_id:
-            precio, por_id_ok = por_id[vtex], por_id_ok + 1
+            (precio, imagen), por_id_ok = por_id[vtex], por_id_ok + 1
         else:
             _, ref, tono = separar_nombre(nombre, valor("sku") or "")
             if ref and (ref, tono.lower()) in por_ref:
-                precio, por_ref_ok = por_ref[(ref, tono.lower())], por_ref_ok + 1
+                (precio, imagen), por_ref_ok = por_ref[(ref, tono.lower())], por_ref_ok + 1
         celda = hoja.cell(row=fila[0].row, column=col_precio, value=precio)
         celda.number_format = '"$" #,##0'
+        hoja.cell(row=fila[0].row, column=col_imagen, value=imagen)
         if precio is None:
             sin_precio.append(nombre)
 

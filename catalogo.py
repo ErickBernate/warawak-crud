@@ -199,6 +199,8 @@ def _buscar_columnas(encabezados):
             columnas["vtex"] = i
         elif "PUBLICO" in t and "precio_publico" not in columnas:
             columnas["precio_publico"] = i
+        elif ("IMAGEN" in t or "FOTO" in t) and "imagen" not in columnas:
+            columnas["imagen"] = i
         elif "CATEGOR" in t and "categoria" not in columnas:
             columnas["categoria"] = i
         elif "PRECIO" in t and "precio" not in columnas:
@@ -219,6 +221,14 @@ def _entero(valor):
     except ValueError:
         return None
     return numero if 0 <= numero < 100_000_000 else None
+
+
+def _url_imagen(valor):
+    """Solo direcciones https de imágenes (las fotos de la tienda oficial). Lo demás se ignora."""
+    texto = str(valor or "").strip()
+    if re.match(r"^https://[A-Za-z0-9.-]+\.[A-Za-z]{2,}/[^\s\"'<>]{1,380}$", texto):
+        return texto
+    return None
 
 
 class CatalogoInvalido(Exception):
@@ -279,6 +289,7 @@ def leer_catalogo(archivo, max_filas=5000):
             "cantidad_minima": " ".join(str(celda(fila, "minimo") or "").split())[:40],
             "vtex_id": _entero(celda(fila, "vtex")),
             "precio_publico": _entero(celda(fila, "precio_publico")) or None,
+            "imagen_url": _url_imagen(celda(fila, "imagen")),
         })
     libro.close()
     return productos, omitidos

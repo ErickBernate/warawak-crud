@@ -110,7 +110,7 @@
     </div>
 
     <div class="crear-foto">
-      {% set imagen_actual = producto.imagen if (editando and producto) else None %}
+      {% set imagen_actual = foto_producto(producto) if (editando and producto) else None %}
       <div class="vista-previa" id="vista-previa">
         <svg id="vista-previa-icono" viewBox="0 0 424 300" role="img" aria-label="Aún no has cargado una foto" {% if imagen_actual %}hidden{% endif %}>
           <rect width="424" height="300" fill="#DDBFB5"/>
@@ -118,7 +118,7 @@
           <path d="M66 242 L166 142 L214 190 L262 100 L378 242 Z" fill="#fff"/>
         </svg>
         <img id="vista-previa-imagen" alt="Foto del producto"
-             {% if imagen_actual %}src="{{ url_for('static', filename='img/productos/' ~ imagen_actual) }}"{% else %}hidden{% endif %}>
+             {% if imagen_actual %}src="{{ imagen_actual }}" referrerpolicy="no-referrer"{% else %}hidden{% endif %}>
       </div>
 
       <input type="file" id="foto" name="foto" accept="image/png,image/jpeg,image/webp,image/gif" hidden>

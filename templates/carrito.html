@@ -20,7 +20,7 @@
           <td>
             <a class="carrito-producto" href="{{ url_for('ver_producto', producto_id=l.producto.id) }}">
               <span class="carrito-foto">
-                {% if l.producto.imagen %}<img src="{{ url_for('static', filename='img/productos/' ~ l.producto.imagen) }}" alt="">{% else %}<span aria-hidden="true">{{ l.producto.nombre[0] }}</span>{% endif %}
+                {% if foto_producto(l.producto) %}<img src="{{ foto_producto(l.producto) }}" referrerpolicy="no-referrer" loading="lazy" alt="">{% else %}<span aria-hidden="true">{{ l.producto.nombre[0] }}</span>{% endif %}
               </span>
               <span>{{ l.producto.nombre_completo }}</span>
             </a>

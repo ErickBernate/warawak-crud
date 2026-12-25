@@ -30,8 +30,8 @@
 
       <div class="crear-foto">
         <div class="vista-previa">
-          {% if producto.imagen %}
-            <img src="{{ url_for('static', filename='img/productos/' ~ producto.imagen) }}" alt="Foto de {{ producto.nombre_completo }}">
+          {% if foto_producto(producto) %}
+            <img src="{{ foto_producto(producto) }}" referrerpolicy="no-referrer" loading="lazy" alt="Foto de {{ producto.nombre_completo }}">
           {% else %}
             <svg viewBox="0 0 424 300" role="img" aria-label="Este producto no tiene foto">
               <rect width="424" height="300" fill="#DDBFB5"/>

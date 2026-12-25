@@ -1,0 +1,113 @@
+{% extends "base.html" %}
+{% block titulo %}Revisar factura {{ borrador.numero }} · Yomy Toromy{% endblock %}
+{% block menu %}{% include "_menu.html" %}{% endblock %}
+
+{% block contenido %}
+<p class="migas"><a href="{{ url_for('facturas') }}">← Volver a las facturas</a></p>
+<h1 class="titulo-pagina titulo-izquierda">Revisar factura {{ borrador.numero }}</h1>
+{% include "_avisos.html" %}
+
+<p class="resumen-inventario">
+  Fecha {{ borrador.fecha[8:10] }}/{{ borrador.fecha[5:7] }}/{{ borrador.fecha[0:4] }} ·
+  {% if borrador.manual %}escrita a mano{% else %}leída de {{ borrador.paginas }} página{{ 's' if borrador.paginas != 1 }}{% endif %} ·
+  <strong>{{ resumen.lineas }}</strong> líneas ·
+  <strong>{{ resumen.nuevos }}</strong> productos nuevos · <strong>{{ resumen.existentes }}</strong> ya en tu inventario
+</p>
+
+<div class="leyenda" aria-hidden="true">
+  <span class="leyenda-item"><span class="muestra muestra-revisar"></span> Revisa: la lectura pudo fallar</span>
+  <span class="leyenda-item"><span class="muestra muestra-error"></span> Error: corrígelo para poder guardar</span>
+</div>
+
+<form method="post" id="form-factura" novalidate>
+  {% include "_csrf.html" %}
+  <div class="tabla-envoltura">
+    <table class="tabla-factura">
+      <caption class="solo-lectores">Líneas de la factura. Edita lo que haga falta.</caption>
+      <thead>
+        <tr>
+          <th scope="col">#</th>
+          <th scope="col">Referencia</th>
+          <th scope="col">Tono</th>
+          <th scope="col">Producto</th>
+          <th scope="col">Cant.</th>
+          <th scope="col">Costo unit.</th>
+          <th scope="col">Subtotal</th>
+          <th scope="col">Precio de venta</th>
+          <th scope="col">Quitar</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for f in filas %}
+        {% set i = loop.index0 %}
+        <tr class="fila-factura {% if f.omitir %}fila-omitida{% elif f.errores %}fila-error{% elif f.avisos_actuales %}fila-revisar{% endif %}">
+          <td class="nowrap">{{ f.numero }}</td>
+          <td><input class="celda" type="text" name="referencia" value="{{ f.referencia }}" maxlength="30" aria-label="Referencia, línea {{ f.numero }}" size="9"></td>
+          <td><input class="celda" type="text" name="tono" value="{{ f.tono }}" maxlength="40" aria-label="Tono, línea {{ f.numero }}" size="6"></td>
+          <td class="celda-producto">
+            <input class="celda celda-nombre" type="text" name="nombre" value="{{ f.nombre }}" maxlength="120" aria-label="Nombre del producto, línea {{ f.numero }}">
+            {% if not f.omitir %}
+              {% if f.existente %}
+                <span class="etiqueta-estado estado-existe">Ya lo tienes: {{ f.existente.existencias }} und.{% if not f.existente.activo %} (eliminado del menú; volverá al menú){% endif %}</span>
+              {% elif not f.errores %}
+                <span class="etiqueta-estado estado-nuevo">Nuevo{% if f.categoria %} · {{ f.categoria }}{% endif %}</span>
+              {% endif %}
+              {% for e in f.errores %}<span class="nota-fila nota-error">{{ e }}</span>{% endfor %}
+              {% for a in f.avisos_actuales %}<span class="nota-fila nota-revisar">{{ a }}</span>{% endfor %}
+              {% if f.texto_leido and (f.avisos_actuales or f.errores) %}<span class="nota-fila nota-leido">Leído: «{{ f.texto_leido }}»</span>{% endif %}
+            {% endif %}
+          </td>
+          <td><input class="celda celda-numero js-cantidad" type="text" inputmode="numeric" name="cantidad" value="{{ f.cantidad }}" aria-label="Cantidad, línea {{ f.numero }}" size="3"></td>
+          <td><input class="celda celda-numero js-costo" type="text" inputmode="numeric" name="costo" value="{{ f.costo }}" aria-label="Costo unitario, línea {{ f.numero }}" size="7"></td>
+          <td class="inventario-cifra js-subtotal">{% if f.subtotal %}{{ f.subtotal | pesos }}{% else %}—{% endif %}</td>
+          <td>
+            {% if f.existente %}
+              <input class="celda celda-numero" type="text" name="precio" value="{{ f.precio }}" readonly aria-label="Precio de venta actual, línea {{ f.numero }}" size="7" title="Precio actual. Se cambia en Editar Producto.">
+            {% else %}
+              <input class="celda celda-numero" type="text" inputmode="numeric" name="precio" value="{{ f.precio }}" aria-label="Precio de venta, línea {{ f.numero }}" size="7">
+            {% endif %}
+          </td>
+          <td class="celda-quitar"><input type="checkbox" name="omitir" value="{{ i }}" {% if f.omitir %}checked{% endif %} aria-label="Quitar la línea {{ f.numero }}"></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  <div class="acciones-tabla">
+    {% if filas | length < max_filas %}<button type="submit" name="accion" value="agregar" class="boton-gris">+ Agregar línea</button>{% endif %}
+    <button type="submit" name="accion" value="revisar" class="boton-gris">Volver a revisar</button>
+  </div>
+
+  <div class="totales-factura">
+    <div class="total-linea">
+      <span>Suma de las líneas ({{ resumen.unidades }} unidades)</span>
+      <strong id="suma-lineas" data-suma="{{ resumen.suma }}">{{ resumen.suma | pesos }}</strong>
+    </div>
+    <div class="total-linea">
+      <label for="total_factura">Total de la factura</label>
+      <div class="campo-moneda campo-total"><span aria-hidden="true">$</span>
+        <input type="text" id="total_factura" name="total_factura" inputmode="numeric" value="{{ resumen.total_factura if resumen.total_factura is not none else '' }}">
+      </div>
+    </div>
+    <p id="estado-total" class="estado-total {{ 'total-ok' if resumen.cuadra else 'total-mal' }}" role="status">
+      {% if resumen.cuadra %}La suma coincide con el total de la factura.
+      {% elif resumen.total_factura is none %}Escribe el total que aparece al final de la factura para comprobar la suma.
+      {% else %}La suma no coincide con el total: diferencia de {{ (resumen.total_factura - resumen.suma) | abs | pesos }}.{% endif %}
+    </p>
+    {% if not resumen.cuadra %}
+    <div class="fila-check">
+      <input type="checkbox" id="confirmar_total" name="confirmar_total" value="1">
+      <label for="confirmar_total">Guardar aunque no coincida</label>
+    </div>
+    {% endif %}
+  </div>
+
+  <div class="botones-paso">
+    <button type="submit" name="accion" value="guardar" class="boton-rojo boton-crear">Guardar factura</button>
+    <button type="submit" name="accion" value="descartar" class="boton-gris boton-grande">Descartar</button>
+  </div>
+  <p class="ayuda ayuda-izq">Al guardar: los productos nuevos se crean con su precio de venta y su foto del catálogo, y a los que ya tienes se les suman las unidades. El costo de cada uno queda como el de esta factura.</p>
+</form>
+<script src="{{ url_for('static', filename='js/factura.js') }}"></script>
+{% endblock %}

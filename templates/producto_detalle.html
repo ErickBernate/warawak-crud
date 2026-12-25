@@ -8,8 +8,8 @@
 
 <section class="detalle">
   <div class="detalle-foto">
-    {% if producto.imagen %}
-      <img src="{{ url_for('static', filename='img/productos/' ~ producto.imagen) }}" alt="{{ producto.nombre_completo }}">
+    {% if foto_producto(producto) %}
+      <img src="{{ foto_producto(producto) }}" referrerpolicy="no-referrer" loading="lazy" alt="{{ producto.nombre_completo }}">
     {% else %}
       <span aria-hidden="true">{{ producto.nombre[0] }}</span>
     {% endif %}

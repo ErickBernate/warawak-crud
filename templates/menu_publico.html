@@ -28,8 +28,8 @@
   {% for p in productos %}
   <li class="producto">
     <a class="producto-foto" href="{{ url_for('ver_producto', producto_id=p.id) }}" tabindex="-1" aria-hidden="true">
-      {% if p.imagen %}
-        <img src="{{ url_for('static', filename='img/productos/' ~ p.imagen) }}" alt="">
+      {% if foto_producto(p) %}
+        <img src="{{ foto_producto(p) }}" referrerpolicy="no-referrer" loading="lazy" alt="">
       {% else %}
         <span>{{ p.nombre[0] }}</span>
       {% endif %}

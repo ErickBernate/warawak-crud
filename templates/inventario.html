@@ -23,7 +23,7 @@
   <button type="submit" class="boton-gris">Descargar Excel</button>
 </form>
 
-<p class="enlaces-inventario"><a href="{{ url_for('catalogo_proveedor') }}">Catálogo del proveedor (Trendy)</a></p>
+<p class="enlaces-inventario"><a href="{{ url_for('facturas') }}">Facturas de compra</a> · <a href="{{ url_for('factura_importar') }}">Importar factura</a> · <a href="{{ url_for('catalogo_proveedor') }}">Catálogo del proveedor (Trendy)</a></p>
 
 {% if productos %}
 <div class="tabla-envoltura">

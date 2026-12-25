@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% block titulo %}Facturas de compra · Yomy Toromy{% endblock %}
+{% block menu %}{% include "_menu.html" %}{% endblock %}
+
+{% block contenido %}
+<p class="migas"><a href="{{ url_for('inventario') }}">← Volver al inventario</a></p>
+<div class="encabezado-seccion">
+  <h1 class="titulo-pagina titulo-izquierda">Facturas de compra</h1>
+  <a class="boton-rojo boton-enlace" href="{{ url_for('factura_importar') }}">Importar factura</a>
+</div>
+{% include "_avisos.html" %}
+
+{% if facturas %}
+<div class="tabla-envoltura">
+  <table class="tabla-carrito tabla-inventario">
+    <caption class="solo-lectores">Facturas de compra cargadas</caption>
+    <thead>
+      <tr>
+        <th scope="col">Número</th>
+        <th scope="col">Fecha</th>
+        <th scope="col">Proveedor</th>
+        <th scope="col">Unidades</th>
+        <th scope="col">Total</th>
+        <th scope="col">Detalle</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for f in facturas %}
+      <tr>
+        <th scope="row" class="inventario-nombre">{{ f.numero }}</th>
+        <td class="nowrap">{{ f.fecha.strftime('%d/%m/%Y') }}</td>
+        <td>{{ f.proveedor }}</td>
+        <td class="inventario-cifra">{{ f.unidades | miles }}</td>
+        <td class="inventario-cifra">{{ f.total | pesos }}</td>
+        <td><a href="{{ url_for('factura_detalle', factura_id=f.id) }}">Ver<span class="solo-lectores"> factura {{ f.numero }}</span></a></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% else %}
+<p class="vacio izquierda">Aún no has cargado facturas. Usa «Importar factura» para cargar la primera.</p>
+{% endif %}
+{% endblock %}

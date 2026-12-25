@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% block titulo %}Factura {{ factura.numero }} · Yomy Toromy{% endblock %}
+{% block menu %}{% include "_menu.html" %}{% endblock %}
+
+{% block contenido %}
+<p class="migas"><a href="{{ url_for('facturas') }}">← Volver a las facturas</a></p>
+<h1 class="titulo-pagina titulo-izquierda">Factura {{ factura.numero }}</h1>
+{% include "_avisos.html" %}
+
+<p class="resumen-inventario">
+  {{ factura.proveedor }} · {{ factura.fecha.strftime('%d/%m/%Y') }} ·
+  <strong>{{ factura.unidades | miles }}</strong> unidades · total <strong>{{ factura.total | pesos }}</strong> ·
+  cargada el {{ factura.creado_en | fecha_local }}{% if factura.usuario %} por {{ factura.usuario.nombre }}{% endif %}
+</p>
+
+<div class="tabla-envoltura">
+  <table class="tabla-carrito tabla-inventario">
+    <caption class="solo-lectores">Productos de la factura {{ factura.numero }}</caption>
+    <thead>
+      <tr>
+        <th scope="col">Referencia</th>
+        <th scope="col">Producto</th>
+        <th scope="col">Cantidad</th>
+        <th scope="col">Costo unit.</th>
+        <th scope="col">Subtotal</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for d in factura.detalles %}
+      <tr>
+        <td class="nowrap">{{ d.referencia }}</td>
+        <th scope="row" class="inventario-nombre">
+          {% if d.producto_id %}<a href="{{ url_for('inventario_producto', producto_id=d.producto_id) }}">{{ d.nombre }}{% if d.tono %} · Tono {{ d.tono }}{% endif %}</a>
+          {% else %}{{ d.nombre }}{% if d.tono %} · Tono {{ d.tono }}{% endif %}{% endif %}
+        </th>
+        <td class="inventario-cifra">{{ d.cantidad }}</td>
+        <td class="inventario-cifra">{{ d.costo_unitario | pesos }}</td>
+        <td class="inventario-cifra">{{ d.subtotal | pesos }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

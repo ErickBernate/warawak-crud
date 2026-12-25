@@ -3,8 +3,8 @@
   {% for p in productos %}
   <li class="producto">
     <div class="producto-foto">
-      {% if p.imagen %}
-        <img src="{{ url_for('static', filename='img/productos/' ~ p.imagen) }}" alt="{{ p.nombre_completo }}">
+      {% if foto_producto(p) %}
+        <img src="{{ foto_producto(p) }}" referrerpolicy="no-referrer" loading="lazy" alt="{{ p.nombre_completo }}">
       {% else %}
         <span aria-hidden="true">{{ p.nombre[0] }}</span>
       {% endif %}

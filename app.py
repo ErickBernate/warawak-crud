@@ -1,4 +1,5 @@
 """Prototipo Yomy Toromy (antes Warawak): login, cuentas de usuario, listado, creación, edición y eliminación de productos (Flask + SQLite)."""
+import json
 import os
 import re
 import secrets
@@ -23,6 +24,7 @@ from sqlalchemy.exc import IntegrityError
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from catalogo import CATEGORIAS, CatalogoInvalido, leer_catalogo, normalizar_referencia, normalizar_tono
+from factura import FacturaIlegible, leer_factura, tesseract_disponible
 from reporte_inventario import construir_reporte
 
 app = Flask(__name__)
@@ -57,7 +59,7 @@ def obtener_secret_key():
 
 app.config["SECRET_KEY"] = obtener_secret_key()
 app.config["SQLALCHEMY_DATABASE_URI"] = "sqlite:///warawak.db"
-app.config["MAX_CONTENT_LENGTH"] = 3 * 1024 * 1024  # tope de toda la petición
+app.config["MAX_CONTENT_LENGTH"] = 12 * 1024 * 1024  # tope de toda la petición (facturas escaneadas en PDF)
 app.config["SESSION_COOKIE_SAMESITE"] = "Lax"  # el navegador no envía la sesión desde otros sitios
 app.config["SESSION_COOKIE_HTTPONLY"] = True
 # En un sitio con HTTPS, define la variable de entorno SESSION_COOKIE_SECURE=1
@@ -124,6 +126,7 @@ class Producto(db.Model):
     color_tono = db.Column(db.String(7), nullable=True)                 # ej. "#B3263A", para mostrar el tono
     categoria = db.Column(db.String(40), nullable=False, default="")
     costo = db.Column(db.Integer, nullable=True)  # lo que costó comprarlo. PRIVADO: solo lo ve el administrador
+    imagen_url = db.Column(db.String(400), nullable=True)  # foto en la tienda oficial (si no se subió una propia)
     movimientos = db.relationship(
         "Movimiento", backref="producto", cascade="save-update, merge", order_by="Movimiento.id"
     )
@@ -280,6 +283,7 @@ class CatalogoItem(db.Model):
     categoria = db.Column(db.String(40), nullable=False, default="")
     precio_mayorista = db.Column(db.Integer, nullable=True)
     precio_publico = db.Column(db.Integer, nullable=True)   # precio de la tienda oficial (precios_trendy.py)
+    imagen_url = db.Column(db.String(400), nullable=True)   # foto del producto o tono en la tienda oficial
     vtex_id = db.Column(db.Integer, nullable=True)          # ID del producto en la tienda oficial
     cantidad_minima = db.Column(db.String(40), nullable=False, default="")
     actualizado_en = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc))
@@ -344,6 +348,16 @@ TIPOS_MOVIMIENTO = {
 }
 
 
+@app.template_global()
+def foto_producto(producto):
+    """Dirección de la foto: la subida a la app; si no hay, la de la tienda oficial; si no, None."""
+    if producto is None:
+        return None
+    if producto.imagen:
+        return url_for("static", filename="img/productos/" + producto.imagen)
+    return producto.imagen_url or None
+
+
 @app.template_filter("tipo_movimiento")
 def nombre_tipo_movimiento(tipo):
     return TIPOS_MOVIMIENTO.get(tipo, tipo)
@@ -401,6 +415,7 @@ def migrar_base():
             "referencia": "VARCHAR(30)",
             "tono": "VARCHAR(40) NOT NULL DEFAULT ''",
             "color_tono": "VARCHAR(7)",
+            "imagen_url": "VARCHAR(400)",
             "categoria": "VARCHAR(40) NOT NULL DEFAULT ''",
             "costo": "INTEGER",
         }
@@ -418,9 +433,9 @@ def migrar_base():
             conexion.execute(text("ALTER TABLE movimiento_inventario ADD COLUMN costo_unitario INTEGER"))
         if inspector.has_table("catalogo_proveedor"):
             columnas_catalogo = {c["name"] for c in inspector.get_columns("catalogo_proveedor")}
-            for columna in ("precio_publico", "vtex_id"):
+            for columna, tipo in (("precio_publico", "INTEGER"), ("vtex_id", "INTEGER"), ("imagen_url", "VARCHAR(400)")):
                 if columna not in columnas_catalogo:
-                    conexion.execute(text(f"ALTER TABLE catalogo_proveedor ADD COLUMN {columna} INTEGER"))
+                    conexion.execute(text(f"ALTER TABLE catalogo_proveedor ADD COLUMN {columna} {tipo}"))
         if columnas_detalle and "costo_unitario" not in columnas_detalle:
             conexion.execute(text("ALTER TABLE pedido_detalle ADD COLUMN costo_unitario INTEGER"))
         if "activo" not in columnas_producto:
@@ -530,7 +545,7 @@ def solo_compradores(vista):
 
 
 def _mover_stock(producto_id, delta, tipo, nota="", usuario_id=None, esperado=None, validar_tope=True,
-                 pedido_id=None, solo_activos=False):
+                 pedido_id=None, solo_activos=False, factura_id=None, costo_unitario=None):
     """Cambia las existencias y deja el movimiento en la sesión, SIN confirmar la transacción.
 
     - Normal: solo se aplica si las existencias resultantes no quedan negativas (ni pasan del tope).
@@ -558,7 +573,8 @@ def _mover_stock(producto_id, delta, tipo, nota="", usuario_id=None, esperado=No
     saldo = db.session.execute(select(Producto.existencias).where(Producto.id == producto_id)).scalar_one()
     db.session.add(
         Movimiento(producto_id=producto_id, tipo=tipo, cantidad=delta, saldo=saldo,
-                   nota=nota[:MAX_NOTA], usuario_id=usuario_id, pedido_id=pedido_id)
+                   nota=nota[:MAX_NOTA], usuario_id=usuario_id, pedido_id=pedido_id,
+                   factura_id=factura_id, costo_unitario=costo_unitario)
     )
     return saldo
 
@@ -1603,6 +1619,400 @@ def catalogo_proveedor():
     )
 
 
+# ---------------------------------------------------------------- facturas de compra
+CARPETA_BORRADORES = os.path.join(app.instance_path, "borradores")
+EXTENSIONES_FACTURA = {"pdf", "jpg", "jpeg", "png", "webp"}
+MAX_FILAS_FACTURA = 120
+BORRADOR_ID_RE = re.compile(r"^[0-9a-f]{32}$")
+
+
+def catalogo_como_lista():
+    return [
+        {"referencia": c.referencia, "tono": c.tono, "nombre": c.nombre, "categoria": c.categoria,
+         "precio_mayorista": c.precio_mayorista, "precio_publico": c.precio_publico, "imagen_url": c.imagen_url}
+        for c in CatalogoItem.query.filter_by(proveedor=PROVEEDOR_PRINCIPAL).all()
+    ]
+
+
+def _ruta_borrador(borrador_id):
+    if not BORRADOR_ID_RE.match(borrador_id or ""):
+        return None
+    return os.path.join(CARPETA_BORRADORES, borrador_id + ".json")
+
+
+def guardar_borrador(borrador_id, datos):
+    os.makedirs(CARPETA_BORRADORES, exist_ok=True)
+    temporal = _ruta_borrador(borrador_id) + ".tmp"
+    with open(temporal, "w", encoding="utf-8") as archivo:
+        json.dump(datos, archivo, ensure_ascii=False)
+    os.replace(temporal, _ruta_borrador(borrador_id))
+
+
+def leer_borrador(borrador_id):
+    """El borrador solo lo ve el administrador que lo creó."""
+    ruta = _ruta_borrador(borrador_id)
+    if not ruta or not os.path.isfile(ruta):
+        return None
+    try:
+        with open(ruta, encoding="utf-8") as archivo:
+            datos = json.load(archivo)
+    except (OSError, ValueError):
+        return None
+    return datos if datos.get("usuario_id") == current_user.id else None
+
+
+def borrar_borrador(borrador_id):
+    ruta = _ruta_borrador(borrador_id)
+    if ruta and os.path.isfile(ruta):
+        os.remove(ruta)
+
+
+def limpiar_borradores_viejos(dias=3):
+    if not os.path.isdir(CARPETA_BORRADORES):
+        return
+    limite = datetime.now().timestamp() - dias * 86400
+    for nombre in os.listdir(CARPETA_BORRADORES):
+        ruta = os.path.join(CARPETA_BORRADORES, nombre)
+        try:
+            if os.path.isfile(ruta) and os.path.getmtime(ruta) < limite:
+                os.remove(ruta)
+        except OSError:
+            pass
+
+
+def _clave_tono(tono):
+    return (tono or "").lower()
+
+
+def _tono_sin_tildes(tono):
+    return unicodedata.normalize("NFKD", tono or "").encode("ascii", "ignore").decode().lower()
+
+
+def preparar_revision(borrador):
+    """Completa cada fila con el catálogo y el inventario, y calcula avisos, errores y totales.
+
+    No cambia la base de datos. Devuelve (filas, resumen).
+    """
+    referencias = {normalizar_referencia(f.get("referencia", "")) for f in borrador["filas"]} - {None, ""}
+    catalogo = {}
+    for c in CatalogoItem.query.filter(CatalogoItem.proveedor == PROVEEDOR_PRINCIPAL,
+                                       CatalogoItem.referencia.in_(referencias)).all() if referencias else []:
+        catalogo.setdefault((c.referencia, _clave_tono(c.tono)), c)
+    existentes = {
+        (p.referencia, _clave_tono(p.tono)): p
+        for p in (Producto.query.filter(Producto.referencia.in_(referencias)).all() if referencias else [])
+    }
+    tonos_en_catalogo = {ref for (ref, tono) in catalogo if tono}
+    base_por_ref = {}
+    for (ref, _), c in sorted(catalogo.items(), key=lambda par: par[0]):
+        base_por_ref.setdefault(ref, c)  # cualquier tono sirve para el nombre y el precio sugerido
+
+    filas, vistas = [], {}
+    suma = unidades = 0
+    for numero, fila in enumerate(borrador["filas"], start=1):
+        f = dict(fila)
+        f["numero"] = numero
+        f["errores"], f["avisos_actuales"] = [], []
+        if f.get("omitir"):
+            filas.append(f)
+            continue
+        referencia = normalizar_referencia(f.get("referencia", ""))
+        tono = normalizar_tono(f.get("tono", ""))
+        if referencia and tono and (referencia, _clave_tono(tono)) not in catalogo:
+            # 'Cafe' leído en la factura y 'Café' en el catálogo son el mismo tono: se usa la forma del catálogo.
+            igual = next((t for (r, t) in catalogo if r == referencia and _tono_sin_tildes(t) == _tono_sin_tildes(tono)), None)
+            if igual is not None:
+                tono = catalogo[(referencia, igual)].tono
+        if not referencia:
+            f["errores"].append("Escribe una referencia válida (letras, números y guiones).")
+        f["referencia"], f["tono"] = referencia or f.get("referencia", ""), tono
+        cantidad = interpretar_existencias(str(f.get("cantidad", "")))
+        if not cantidad:
+            f["errores"].append("La cantidad debe ser un número entero mayor que cero.")
+        costo = interpretar_valor(str(f.get("costo", "")))
+        if costo is None:
+            f["errores"].append("Escribe el costo unitario.")
+
+        item = catalogo.get((referencia, _clave_tono(tono))) if referencia else None
+        if referencia and not item:
+            if referencia in tonos_en_catalogo and not tono:
+                f["avisos_actuales"].append("En el catálogo este producto viene en tonos: escribe el tono.")
+            elif any(r == referencia for (r, _) in catalogo):
+                f["avisos_actuales"].append(f"El tono «{tono}» no está en el catálogo para {referencia}.")
+            else:
+                f["avisos_actuales"].append("Esta referencia no está en el catálogo.")
+        if item and costo and item.precio_mayorista and costo != item.precio_mayorista:
+            f["avisos_actuales"].append(f"El catálogo dice que el costo es {formato_pesos(item.precio_mayorista)}.")
+        base = item or base_por_ref.get(referencia)
+        if not f.get("nombre"):
+            f["nombre"] = base.nombre if base else (f.get("nombre_factura") or "")
+        if not f.get("nombre"):
+            f["errores"].append("Escribe el nombre del producto.")
+        f["categoria"] = base.categoria if base else ""
+        f["imagen_url"] = item.imagen_url if item else None
+
+        existente = existentes.get((referencia, _clave_tono(tono))) if referencia else None
+        f["existente"] = existente
+        if existente:
+            f["precio"] = str(existente.valor)
+        else:
+            if not str(f.get("precio") or "").strip() and base and base.precio_publico:
+                f["precio"] = str(base.precio_publico)
+            if interpretar_valor(str(f.get("precio") or "")) is None:
+                f["errores"].append("Pon el precio de venta al público.")
+
+        clave = (referencia, _clave_tono(tono))
+        if referencia and clave in vistas:
+            f["errores"].append(f"Repite la línea {vistas[clave]} (misma referencia y tono). Únelas o corrige el tono.")
+        vistas.setdefault(clave, numero)
+
+        # Los avisos de la lectura se muestran mientras la fila siga como se leyó.
+        original = fila.get("original") or {}
+        sin_cambios = (str(original.get("referencia", "")) == str(fila.get("referencia", "")) and
+                       str(original.get("tono", "")) == str(fila.get("tono", "")) and
+                       str(original.get("cantidad", "")) == str(fila.get("cantidad", "")) and
+                       str(original.get("costo", "")) == str(fila.get("costo", "")))
+        if sin_cambios:
+            f["avisos_actuales"] = list(dict.fromkeys((fila.get("avisos") or []) + f["avisos_actuales"]))
+        if cantidad and costo:
+            f["subtotal"] = cantidad * costo
+            suma += f["subtotal"]
+            unidades += cantidad
+        filas.append(f)
+
+    total_factura = borrador.get("total_factura")
+    activas = [f for f in filas if not f.get("omitir")]
+    resumen = {
+        "suma": suma,
+        "unidades": unidades,
+        "total_factura": total_factura,
+        "cuadra": total_factura is not None and suma == total_factura,
+        "errores": sum(len(f["errores"]) for f in activas),
+        "avisos": sum(1 for f in activas if f["avisos_actuales"]),
+        "nuevos": sum(1 for f in activas if not f["errores"] and not f.get("existente")),
+        "existentes": sum(1 for f in activas if f.get("existente")),
+        "lineas": len(activas),
+    }
+    return filas, resumen
+
+
+def leer_filas_del_formulario():
+    """Las filas tal como las dejó la persona en la pantalla de revisión."""
+    campos = ("referencia", "tono", "nombre", "cantidad", "costo", "precio")
+    listas = {campo: request.form.getlist(campo) for campo in campos}
+    omitidas = set(request.form.getlist("omitir"))
+    filas = []
+    for i in range(min(len(listas["referencia"]), MAX_FILAS_FACTURA)):
+        fila = {campo: " ".join((listas[campo][i] if i < len(listas[campo]) else "").split())[:120] for campo in campos}
+        fila["omitir"] = str(i) in omitidas
+        filas.append(fila)
+    return filas
+
+
+@app.route("/inventario/facturas")
+@admin_requerido
+def facturas():
+    lista = FacturaCompra.query.order_by(FacturaCompra.fecha.desc(), FacturaCompra.id.desc()).limit(200).all()
+    return render_template("facturas.html", facturas=lista)
+
+
+@app.route("/inventario/facturas/<int:factura_id>")
+@admin_requerido
+def factura_detalle(factura_id):
+    factura = db.session.get(FacturaCompra, factura_id)
+    if factura is None:
+        flash("No se encontró la factura.", "error")
+        return redirect(url_for("facturas"))
+    return render_template("factura_detalle.html", factura=factura)
+
+
+@app.route("/inventario/facturas/importar", methods=["GET", "POST"])
+@admin_requerido
+def factura_importar():
+    total_catalogo = CatalogoItem.query.filter_by(proveedor=PROVEEDOR_PRINCIPAL).count()
+    actualizado = db.session.execute(
+        select(func.max(CatalogoItem.actualizado_en)).where(CatalogoItem.proveedor == PROVEEDOR_PRINCIPAL)
+    ).scalar()
+    datos = {"numero": "", "fecha": datetime.now(HORA_COLOMBIA).date().isoformat(), "catalogo_ok": False}
+    errores = {}
+
+    if request.method == "POST":
+        datos = {
+            "numero": " ".join(request.form.get("numero", "").split()).upper()[:40],
+            "fecha": request.form.get("fecha", "").strip(),
+            "catalogo_ok": request.form.get("catalogo_ok") == "1",
+        }
+        if not datos["catalogo_ok"]:
+            errores["catalogo_ok"] = "Confirma que el catálogo está actualizado (o actualízalo primero)."
+        if not datos["numero"]:
+            errores["numero"] = "Escribe el número de la factura (está en la parte de arriba del tiquete)."
+        elif FacturaCompra.query.filter_by(proveedor=PROVEEDOR_PRINCIPAL, numero=datos["numero"]).first():
+            errores["numero"] = f"La factura {datos['numero']} ya fue cargada. No se puede cargar dos veces."
+        fecha = leer_fecha(datos["fecha"])
+        hoy = datetime.now(HORA_COLOMBIA).date()
+        if fecha is None or fecha > hoy or fecha < hoy - timedelta(days=3650):
+            errores["fecha"] = "Escribe la fecha de la factura (no puede ser futura)."
+
+        archivo = request.files.get("archivo")
+        manual = request.form.get("modo") == "manual"
+        if not manual:
+            if not (archivo and archivo.filename):
+                errores["archivo"] = "Elige el PDF o la foto de la factura, o usa «Escribirla a mano»."
+            elif extension_de(archivo.filename) not in EXTENSIONES_FACTURA:
+                errores["archivo"] = "La factura debe ser PDF, JPG o PNG."
+
+        if not errores:
+            filas, total, paginas, aviso_lectura = [], None, 0, None
+            if not manual:
+                try:
+                    filas, total, paginas = leer_factura(archivo.read(), archivo.filename, catalogo_como_lista())
+                except FacturaIlegible as error:
+                    errores["archivo"] = str(error)
+                if not errores and len(filas) < 3:
+                    aviso_lectura = ("Se leyeron muy pocas líneas. Si la imagen es pequeña o borrosa, escanéala de nuevo "
+                                     "(de frente y con buena luz) o completa las líneas a mano.")
+            if not errores:
+                limpiar_borradores_viejos()
+                borrador_id = uuid.uuid4().hex
+                guardar_borrador(borrador_id, {
+                    "usuario_id": current_user.id,
+                    "numero": datos["numero"],
+                    "fecha": fecha.isoformat(),
+                    "total_factura": total,
+                    "paginas": paginas,
+                    "manual": manual,
+                    "filas": [
+                        {
+                            "referencia": f["referencia"], "tono": f["tono"], "nombre": "",
+                            "nombre_factura": f.get("nombre_factura", ""),
+                            "cantidad": str(f["cantidad"] or ""), "costo": str(f["costo"] or ""), "precio": "",
+                            "avisos": f["avisos"], "texto_leido": f.get("texto_leido", ""),
+                            "original": {"referencia": f["referencia"], "tono": f["tono"],
+                                         "cantidad": str(f["cantidad"] or ""), "costo": str(f["costo"] or "")},
+                        }
+                        for f in filas
+                    ] or [{"referencia": "", "tono": "", "nombre": "", "cantidad": "", "costo": "", "precio": ""}],
+                })
+                if aviso_lectura:
+                    flash(aviso_lectura, "error")
+                elif not manual:
+                    flash(f"Leí {len(filas)} líneas de la factura. Revisa las marcadas en amarillo antes de guardar.", "success")
+                return redirect(url_for("factura_revisar", borrador_id=borrador_id))
+
+    return render_template(
+        "factura_importar.html", datos=datos, errores=errores, total_catalogo=total_catalogo,
+        actualizado=actualizado, lector_disponible=tesseract_disponible(),
+    )
+
+
+@app.route("/inventario/facturas/borrador/<borrador_id>", methods=["GET", "POST"])
+@admin_requerido
+def factura_revisar(borrador_id):
+    borrador = leer_borrador(borrador_id)
+    if borrador is None:
+        flash("Ese borrador ya no existe (se guardó, se descartó o pasaron más de 3 días). Vuelve a importar la factura.", "error")
+        return redirect(url_for("facturas"))
+
+    if request.method == "POST":
+        accion = request.form.get("accion", "revisar")
+        if accion == "descartar":
+            borrar_borrador(borrador_id)
+            flash("Importación descartada. No se guardó nada.", "success")
+            return redirect(url_for("facturas"))
+        anteriores = borrador["filas"]
+        nuevas = leer_filas_del_formulario()
+        for i, fila in enumerate(nuevas):  # conserva lo que se leyó, para mostrar sus avisos
+            if i < len(anteriores):
+                for clave in ("avisos", "texto_leido", "original", "nombre_factura"):
+                    if clave in anteriores[i]:
+                        fila[clave] = anteriores[i][clave]
+        if accion == "agregar" and len(nuevas) < MAX_FILAS_FACTURA:
+            nuevas.append({"referencia": "", "tono": "", "nombre": "", "cantidad": "", "costo": "", "precio": ""})
+        borrador["filas"] = nuevas
+        total_texto = request.form.get("total_factura", "").strip()
+        borrador["total_factura"] = interpretar_valor(total_texto) if total_texto else None
+        guardar_borrador(borrador_id, borrador)
+        if accion == "guardar":
+            filas, resumen = preparar_revision(borrador)
+            if resumen["errores"]:
+                flash("Hay líneas con errores (en rojo). Corrígelas o quítalas antes de guardar.", "error")
+            elif not resumen["lineas"]:
+                flash("No hay líneas para guardar.", "error")
+            elif not resumen["cuadra"] and request.form.get("confirmar_total") != "1":
+                flash("La suma de las líneas no coincide con el total de la factura. Revisa o marca «Guardar aunque no coincida».", "error")
+            else:
+                return guardar_factura(borrador_id, borrador, filas)
+        return redirect(url_for("factura_revisar", borrador_id=borrador_id))
+
+    filas, resumen = preparar_revision(borrador)
+    return render_template("factura_revisar.html", borrador=borrador, borrador_id=borrador_id,
+                           filas=filas, resumen=resumen, max_filas=MAX_FILAS_FACTURA)
+
+
+def guardar_factura(borrador_id, borrador, filas):
+    """Guarda la factura en UNA transacción: crea los productos nuevos y suma unidades a los existentes."""
+    factura = FacturaCompra(
+        proveedor=PROVEEDOR_PRINCIPAL, numero=borrador["numero"], fecha=date.fromisoformat(borrador["fecha"]),
+        usuario_id=current_user.id,
+    )
+    db.session.add(factura)
+    try:
+        db.session.flush()
+    except IntegrityError:
+        db.session.rollback()
+        flash(f"La factura {borrador['numero']} ya fue cargada. No se guardó de nuevo.", "error")
+        return redirect(url_for("facturas"))
+
+    nuevos = actualizados = reactivados = unidades = total = 0
+    nota = f"Factura {factura.numero}"
+    for f in filas:
+        if f.get("omitir"):
+            continue
+        cantidad = interpretar_existencias(str(f["cantidad"]))
+        costo = interpretar_valor(str(f["costo"]))
+        producto = Producto.query.filter(
+            Producto.referencia == f["referencia"], func.lower(Producto.tono) == _clave_tono(f["tono"])
+        ).first()
+        if producto is None:
+            producto = Producto(
+                nombre=f["nombre"][:120], valor=interpretar_valor(str(f["precio"])), descripcion="",
+                referencia=f["referencia"], tono=f["tono"], categoria=f.get("categoria") or "",
+                costo=costo, imagen_url=f.get("imagen_url"), existencias=0, activo=True,
+            )
+            db.session.add(producto)
+            db.session.flush()
+            nuevos += 1
+        else:
+            if not producto.activo:
+                producto.activo = True
+                reactivados += 1
+            producto.costo = costo  # queda el costo de la compra más reciente
+            if not producto.imagen and not producto.imagen_url and f.get("imagen_url"):
+                producto.imagen_url = f["imagen_url"]
+            actualizados += 1
+        saldo = _mover_stock(producto.id, cantidad, "compra", nota, current_user.id,
+                             factura_id=factura.id, costo_unitario=costo)
+        if saldo is None:
+            db.session.rollback()
+            flash(f"{producto.nombre_completo} superaría el máximo de {formato_miles(MAX_EXISTENCIAS)} unidades. "
+                  "No se guardó la factura.", "error")
+            return redirect(url_for("factura_revisar", borrador_id=borrador_id))
+        factura.detalles.append(FacturaCompraDetalle(
+            producto_id=producto.id, referencia=f["referencia"], tono=f["tono"], nombre=f["nombre"][:120],
+            cantidad=cantidad, costo_unitario=costo,
+        ))
+        unidades += cantidad
+        total += cantidad * costo
+    factura.unidades, factura.total = unidades, total
+    db.session.commit()
+    borrar_borrador(borrador_id)
+    mensaje = (f"Factura {factura.numero} guardada: {unidades} unidades por {formato_pesos(total)}. "
+               f"{nuevos} productos nuevos y {actualizados} actualizados")
+    mensaje += f" ({reactivados} volvieron al menú)." if reactivados else "."
+    flash(mensaje, "success")
+    return redirect(url_for("factura_detalle", factura_id=factura.id))
+
+
 @app.errorhandler(CSRFError)
 def csrf_invalido(_error):
     return render_template("400.html"), 400
@@ -1615,7 +2025,7 @@ def sin_permiso(_error):
 
 @app.errorhandler(413)
 def peticion_muy_grande(_error):
-    flash("El archivo supera el tamaño permitido (fotos hasta 2 MB, otros archivos hasta 3 MB). Elige uno más liviano.", "error")
+    flash("El archivo supera el tamaño permitido (fotos hasta 2 MB, facturas hasta 12 MB). Elige uno más liviano.", "error")
     return redirect(request.url)
 
 

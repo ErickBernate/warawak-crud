@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+{% block titulo %}Importar factura · Yomy Toromy{% endblock %}
+{% block menu %}{% include "_menu.html" %}{% endblock %}
+
+{% block contenido %}
+<p class="migas"><a href="{{ url_for('facturas') }}">← Volver a las facturas</a></p>
+<h1 class="titulo-pagina titulo-izquierda">Importar factura de Trendy</h1>
+{% include "_avisos.html" %}
+
+<form method="post" enctype="multipart/form-data" class="importar" novalidate>
+  {% include "_csrf.html" %}
+
+  <section class="formulario-movimiento paso">
+    <h2><span class="paso-numero" aria-hidden="true">1</span> ¿El catálogo de Trendy está actualizado?</h2>
+    {% if total_catalogo %}
+      <p class="paso-texto">Tienes <strong>{{ total_catalogo | miles }}</strong> productos en el catálogo. Última actualización: <strong>{{ actualizado | fecha_local }}</strong>.</p>
+    {% else %}
+      <p class="paso-texto aviso-linea">Aún no has cargado el catálogo. Sin él, la app no puede completar nombres ni precios ni corregir referencias.</p>
+    {% endif %}
+    <p class="paso-texto">Los productos nuevos de la factura se crearán con el <strong>precio público del catálogo</strong> como precio de venta. Si Trendy cambió precios o sacó productos nuevos, <a href="{{ url_for('catalogo_proveedor') }}">actualiza el catálogo</a> antes de seguir.</p>
+    <div class="fila-check">
+      <input type="checkbox" id="catalogo_ok" name="catalogo_ok" value="1" {% if datos.catalogo_ok %}checked{% endif %}
+             {% if errores.catalogo_ok %}aria-invalid="true" aria-describedby="error-catalogo"{% endif %}>
+      <label for="catalogo_ok">Sí, el catálogo está actualizado</label>
+    </div>
+    {% if errores.catalogo_ok %}<p class="error" id="error-catalogo">{{ errores.catalogo_ok }}</p>{% endif %}
+  </section>
+
+  <section class="formulario-movimiento paso">
+    <h2><span class="paso-numero" aria-hidden="true">2</span> Datos de la factura</h2>
+    <div class="fila-2">
+      <div class="grupo">
+        <label for="numero">Número de factura</label>
+        <input class="campo" type="text" id="numero" name="numero" maxlength="40" value="{{ datos.numero }}" placeholder="Ej. FCMC12345" autocomplete="off"
+               {% if errores.numero %}aria-invalid="true" aria-describedby="error-numero"{% endif %}>
+        {% if errores.numero %}<p class="error" id="error-numero">{{ errores.numero }}</p>{% endif %}
+      </div>
+      <div class="grupo">
+        <label for="fecha">Fecha de la factura</label>
+        <input class="campo" type="date" id="fecha" name="fecha" value="{{ datos.fecha }}"
+               {% if errores.fecha %}aria-invalid="true" aria-describedby="error-fecha"{% endif %}>
+        {% if errores.fecha %}<p class="error" id="error-fecha">{{ errores.fecha }}</p>{% endif %}
+      </div>
+    </div>
+    <p class="ayuda ayuda-izq">Con el número la app evita cargar dos veces la misma factura.</p>
+  </section>
+
+  <section class="formulario-movimiento paso">
+    <h2><span class="paso-numero" aria-hidden="true">3</span> Archivo de la factura</h2>
+    {% if not lector_disponible %}
+      <p class="paso-texto aviso-linea">El lector de texto no está instalado en este servidor: por ahora solo puedes escribir la factura a mano.</p>
+    {% endif %}
+    <div class="grupo">
+      <label for="archivo">PDF escaneado o foto (JPG o PNG)</label>
+      <input type="file" id="archivo" name="archivo" accept=".pdf,.jpg,.jpeg,.png,.webp,application/pdf,image/*"
+             {% if errores.archivo %}aria-invalid="true" aria-describedby="error-archivo"{% endif %}>
+      {% if errores.archivo %}<p class="error" id="error-archivo">{{ errores.archivo }}</p>{% endif %}
+    </div>
+    <p class="ayuda ayuda-izq">Funciona mejor con un escaneo (por ejemplo, CamScanner) que con una foto enviada por WhatsApp, porque WhatsApp le baja la calidad. La lectura tarda unos 30 segundos.</p>
+    <div class="botones-paso">
+      <button type="submit" name="modo" value="leer" class="boton-rojo" {% if not lector_disponible %}disabled{% endif %}>Leer factura</button>
+      <button type="submit" name="modo" value="manual" class="boton-gris boton-grande">Escribirla a mano</button>
+    </div>
+  </section>
+</form>
+{% endblock %}
