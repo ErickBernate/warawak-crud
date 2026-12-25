@@ -18,14 +18,15 @@
 
 {% if consulta %}
   <p class="resultado-busqueda" role="status">
-    {% if productos %}Resultados para «{{ consulta }}»: {{ productos | length }}.{% else %}No se encontró el Producto «{{ consulta }}».{% endif %}
+    {% if tarjetas %}Resultados para «{{ consulta }}»: {{ tarjetas | length }}.{% else %}No se encontró el Producto «{{ consulta }}».{% endif %}
     <a href="{{ url_for('raiz') }}">Ver todo el menú</a>
   </p>
 {% endif %}
 
-{% if productos %}
+{% if tarjetas %}
 <ul class="productos productos-publicos">
-  {% for p in productos %}
+  {% for t in tarjetas %}
+  {% set p = t.producto %}
   <li class="producto">
     <a class="producto-foto" href="{{ url_for('ver_producto', producto_id=p.id) }}" tabindex="-1" aria-hidden="true">
       {% if foto_producto(p) %}
@@ -34,10 +35,25 @@
         <span>{{ p.nombre[0] }}</span>
       {% endif %}
     </a>
-    <h2><a href="{{ url_for('ver_producto', producto_id=p.id) }}">{{ p.nombre_completo }}</a></h2>
-    <p class="precio">{{ p.valor | pesos }}</p>
-    {% if p.existencias <= 0 %}
+    <h2><a href="{{ url_for('ver_producto', producto_id=p.id) }}">{{ t.nombre }}</a></h2>
+    <p class="precio">{% if t.desde %}Desde {% endif %}{{ t.precio | pesos }}</p>
+    {% if t.tonos %}
+    <p class="muestras-tonos">
+      <span class="muestras" aria-hidden="true">
+        {% for tono in t.tonos[:5] %}
+          {% if foto_producto(tono) %}<img class="muestra-tono" src="{{ foto_producto(tono) }}" referrerpolicy="no-referrer" loading="lazy" alt="">
+          {% elif tono.color_tono %}<span class="muestra-tono" style="background: {{ tono.color_tono }}"></span>
+          {% else %}<span class="muestra-tono muestra-texto">{{ tono.tono[:3] }}</span>{% endif %}
+        {% endfor %}
+        {% if t.tonos | length > 5 %}<span class="muestra-mas">+{{ t.tonos | length - 5 }}</span>{% endif %}
+      </span>
+      <span class="muestras-texto">{{ t.tonos | length }} tonos</span>
+    </p>
+    {% endif %}
+    {% if t.agotado %}
     <p class="etiqueta-agotado">Agotado</p>
+    {% elif t.tonos %}
+    <a class="boton-agregar boton-elegir" href="{{ url_for('ver_producto', producto_id=p.id) }}">Elegir tono<span class="solo-lectores"> de {{ t.nombre }}</span></a>
     {% elif mostrar_carrito %}
     <form class="form-agregar" method="post" action="{{ url_for('carrito_agregar', producto_id=p.id) }}">
       {% include "_csrf.html" %}
@@ -45,7 +61,7 @@
       <input type="hidden" name="q" value="{{ consulta }}">
       <button type="submit" class="boton-agregar">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="20" r="1.4"/><circle cx="18" cy="20" r="1.4"/><path d="M2 3h3l2.6 12.2a1 1 0 0 0 1 .8h9.2a1 1 0 0 0 1-.8L21 7H6"/></svg>
-        Agregar<span class="solo-lectores"> {{ p.nombre_completo }} al carrito</span>
+        Agregar<span class="solo-lectores"> {{ t.nombre }} al carrito</span>
       </button>
     </form>
     {% endif %}

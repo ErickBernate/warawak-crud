@@ -927,6 +927,45 @@ def pantalla_busqueda(accion):
 
 
 # ---------------------------------------------------------------- rutas
+def tarjetas_del_menu(productos):
+    """Una tarjeta por producto, salvo los tonos de una misma referencia, que van juntos en una sola.
+
+    Cada tarjeta: producto (el tono que se muestra), tonos (lista; vacía si no tiene varios), nombre,
+    precio (el menor), desde (True si los tonos tienen precios distintos) y agotado.
+    """
+    por_referencia = {}
+    for p in productos:
+        if p.referencia and p.tono:
+            por_referencia.setdefault(p.referencia, []).append(p)
+    tarjetas, agrupadas = [], set()
+    for p in productos:
+        grupo = por_referencia.get(p.referencia) if (p.referencia and p.tono) else None
+        if grupo and len(grupo) > 1:
+            if p.referencia in agrupadas:
+                continue
+            agrupadas.add(p.referencia)
+            tonos = sorted(grupo, key=lambda t: orden_tono(t.tono))
+            disponibles = [t for t in tonos if t.existencias > 0]
+            principal = (disponibles or tonos)[0]  # se muestra el primer tono que tenga unidades
+            precios = {t.valor for t in tonos}
+            tarjetas.append({"producto": principal, "tonos": tonos, "nombre": principal.nombre,
+                             "precio": min(precios), "desde": len(precios) > 1, "agotado": not disponibles})
+        else:
+            tarjetas.append({"producto": p, "tonos": [], "nombre": p.nombre_completo,
+                             "precio": p.valor, "desde": False, "agotado": p.existencias <= 0})
+    return tarjetas
+
+
+def tonos_de(producto):
+    """Los tonos (en el menú) de la misma referencia, en orden. Lista vacía si el producto no tiene otros tonos."""
+    if not (producto.referencia and producto.tono):
+        return []
+    tonos = Producto.query.filter(
+        Producto.referencia == producto.referencia, Producto.activo.is_(True), Producto.tono != ""
+    ).all()
+    return sorted(tonos, key=lambda t: orden_tono(t.tono)) if len(tonos) > 1 else []
+
+
 @app.route("/")
 def raiz():
     """Menú digital público: lo ve cualquier persona, sin iniciar sesión."""
@@ -934,8 +973,10 @@ def raiz():
     productos = Producto.query.filter(Producto.activo.is_(True)).order_by(Producto.id).all()
     buscado = normalizar(consulta)
     if buscado:
-        productos = [p for p in productos if buscado in normalizar(p.nombre)]
-    return render_template("menu_publico.html", productos=productos, consulta=consulta if buscado else "")
+        productos = [p for p in productos
+                     if buscado in normalizar(p.nombre_completo) or (p.referencia and buscado == normalizar(p.referencia))]
+    return render_template("menu_publico.html", tarjetas=tarjetas_del_menu(productos),
+                           consulta=consulta if buscado else "")
 
 
 @app.route("/producto/<int:producto_id>")
@@ -945,7 +986,8 @@ def ver_producto(producto_id):
         flash("No se encontró el producto.", "error")
         return redirect(url_for("raiz"))
     return render_template(
-        "producto_detalle.html", producto=producto, max_cantidad=min(MAX_CANTIDAD, producto.existencias)
+        "producto_detalle.html", producto=producto, tonos=tonos_de(producto),
+        max_cantidad=min(MAX_CANTIDAD, producto.existencias),
     )
 
 

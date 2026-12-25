@@ -16,9 +16,33 @@
   </div>
 
   <div class="detalle-info">
-    <h1>{{ producto.nombre_completo }}</h1>
+    <h1>{{ producto.nombre if tonos else producto.nombre_completo }}</h1>
+    {% if producto.referencia %}<p class="detalle-referencia">Ref. {{ producto.referencia }}</p>{% endif %}
     <p class="detalle-precio">{{ producto.valor | pesos }}</p>
     {% if producto.descripcion %}<p class="detalle-descripcion">{{ producto.descripcion }}</p>{% endif %}
+
+    {% if tonos %}
+    <nav class="tonos" aria-labelledby="titulo-tonos">
+      <p class="tonos-titulo" id="titulo-tonos">Tono: <strong>{{ producto.tono }}</strong>{% if producto.existencias <= 0 %} <span class="tono-estado-agotado">(agotado)</span>{% endif %}</p>
+      <ul class="tonos-lista">
+        {% for t in tonos %}
+        {% set elegido = t.id == producto.id %}
+        <li>
+          <a class="tono {% if elegido %}tono-elegido{% endif %} {% if t.existencias <= 0 %}tono-agotado{% endif %}"
+             href="{{ url_for('ver_producto', producto_id=t.id) }}" {% if elegido %}aria-current="page"{% endif %}
+             aria-label="Tono {{ t.tono }}{% if t.existencias <= 0 %}, agotado{% endif %}{% if elegido %}, elegido{% endif %}">
+            <span class="tono-muestra" aria-hidden="true">
+              {% if foto_producto(t) %}<img src="{{ foto_producto(t) }}" referrerpolicy="no-referrer" loading="lazy" alt="">
+              {% elif t.color_tono %}<span class="tono-color" style="background: {{ t.color_tono }}"></span>
+              {% else %}<span class="tono-letra">{{ t.tono[:4] }}</span>{% endif %}
+            </span>
+            <span class="tono-nombre" aria-hidden="true">{{ t.tono }}</span>
+          </a>
+        </li>
+        {% endfor %}
+      </ul>
+    </nav>
+    {% endif %}
 
     {% if producto.existencias <= 0 %}
     <p class="etiqueta-agotado etiqueta-grande">Agotado</p>
