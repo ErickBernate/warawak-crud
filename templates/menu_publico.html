@@ -41,8 +41,8 @@
     <p class="muestras-tonos">
       <span class="muestras" aria-hidden="true">
         {% for tono in t.tonos[:5] %}
-          {% if foto_producto(tono) %}<img class="muestra-tono" src="{{ foto_producto(tono) }}" referrerpolicy="no-referrer" loading="lazy" alt="">
-          {% elif tono.color_tono %}<span class="muestra-tono" style="background: {{ tono.color_tono }}"></span>
+          {% if tono.color_tono %}<span class="muestra-tono" style="background: {{ tono.color_tono }}"></span>
+          {% elif foto_producto(tono) %}<img class="muestra-tono" src="{{ foto_producto(tono) }}" referrerpolicy="no-referrer" loading="lazy" alt="">
           {% else %}<span class="muestra-tono muestra-texto">{{ tono.tono[:3] }}</span>{% endif %}
         {% endfor %}
         {% if t.tonos | length > 5 %}<span class="muestra-mas">+{{ t.tonos | length - 5 }}</span>{% endif %}

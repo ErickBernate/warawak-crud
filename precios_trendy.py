@@ -1,17 +1,20 @@
-"""Agrega al Excel del catálogo de Trendy el PRECIO PÚBLICO y la IMAGEN (foto del tono) de la tienda oficial.
+"""Agrega al Excel del catálogo de Trendy el PRECIO PÚBLICO, la IMAGEN (foto del tono) y el COLOR del tono
+(sacado de la muestra de color que la tienda llama "picker"), tomados de la tienda oficial.
 
 Se corre en TU COMPUTADOR (PythonAnywhere gratuito no puede conectarse a la tienda):
 
     python precios_trendy.py "ruta\\del\\catalogo.xlsx"
 
 Crea una copia llamada "<nombre> con precios.xlsx" en la misma carpeta, con las columnas
-PRECIO PÚBLICO e IMAGEN llenas. Esa copia es la que subes en Inventario > Catálogo del proveedor.
+PRECIO PÚBLICO, IMAGEN y COLOR llenas. Esa copia es la que subes en Inventario > Catálogo del proveedor.
 
 Empareja cada fila primero por el ID VTEX y, si no lo encuentra, por referencia + tono.
 No cambia el archivo original.
 """
+import io
 import json
 import os
+import statistics
 import sys
 import time
 import urllib.error
@@ -27,6 +30,7 @@ POR_PAGINA = 50          # la tienda entrega máximo 50 productos por consulta
 TOPE = 2500              # la tienda no deja pasar de este número de resultados
 TITULO_COLUMNA = "PRECIO PÚBLICO"
 TITULO_IMAGEN = "IMAGEN"
+TITULO_COLOR = "COLOR"
 
 
 def consultar(desde, hasta, intentos=3):
@@ -69,6 +73,39 @@ def imagen_de(item):
     return None
 
 
+def muestra_de(item):
+    """La imagen 'picker' del SKU: la muestra de color que la tienda usa para elegir el tono."""
+    for imagen in item.get("images") or []:
+        etiqueta = str(imagen.get("imageLabel") or "").strip().lower()
+        texto = str(imagen.get("imageText") or "").lower()
+        url = str(imagen.get("imageUrl") or "")
+        if url.startswith("https://") and (etiqueta == "picker" or "picke" in texto):
+            return url
+    return None
+
+
+def color_de_imagen(datos):
+    """Color de la muestra: la mediana de los píxeles que no son fondo blanco. Devuelve '#RRGGBB' o None."""
+    from PIL import Image  # solo se necesita en este paso
+    with Image.open(io.BytesIO(datos)) as imagen:
+        imagen = imagen.convert("RGBA").resize((48, 48))
+        pixeles = [(r, g, b) for r, g, b, a in imagen.getdata()
+                   if a > 200 and not (r > 225 and g > 225 and b > 225)]
+    if len(pixeles) < 40:  # casi todo blanco: no es una muestra de color
+        return None
+    r, g, b = (int(statistics.median(canal)) for canal in zip(*pixeles))
+    return f"#{r:02X}{g:02X}{b:02X}"
+
+
+def descargar_color(url):
+    pedido = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (YomyToromy precios)"})
+    try:
+        with urllib.request.urlopen(pedido, timeout=30) as respuesta:
+            return color_de_imagen(respuesta.read())
+    except Exception:
+        return None
+
+
 def descargar_precios():
     """Devuelve (por_id, por_referencia): cada uno lleva a (precio, imagen)."""
     por_id, por_ref = {}, {}
@@ -84,7 +121,7 @@ def descargar_precios():
                 precio = precio_de(item)
                 if precio is None:
                     continue
-                dato = (precio, imagen_de(item))
+                dato = (precio, imagen_de(item), muestra_de(item))
                 item_id = _entero(item.get("itemId"))
                 if item_id:
                     por_id[item_id] = dato
@@ -106,6 +143,10 @@ def main():
     if not os.path.isfile(origen):
         raise SystemExit(f"No encuentro el archivo: {origen}")
 
+    try:
+        import PIL  # noqa: F401
+    except ImportError:
+        raise SystemExit("Falta la librería Pillow. Instálala con:  pip install -r requirements.txt")
     print("Descargando precios de la tienda oficial de Trendy…")
     try:
         por_id, por_ref = descargar_precios()
@@ -138,6 +179,8 @@ def main():
 
     col_precio = columna("precio_publico", TITULO_COLUMNA, 18)
     col_imagen = columna("imagen", TITULO_IMAGEN, 40)
+    col_color = columna("color", TITULO_COLOR, 12)
+    colores = {}  # url de la muestra -> color (cada muestra se descarga una sola vez)
 
     por_id_ok = por_ref_ok = 0
     sin_precio = []
@@ -148,14 +191,23 @@ def main():
         nombre = " ".join(str(valor("nombre") or "").split())
         if not nombre:
             continue
-        precio = imagen = None
+        precio = imagen = muestra = None
         vtex = _entero(valor("vtex"))
         if vtex and vtex in por_id:
-            (precio, imagen), por_id_ok = por_id[vtex], por_id_ok + 1
+            (precio, imagen, muestra), por_id_ok = por_id[vtex], por_id_ok + 1
         else:
             _, ref, tono = separar_nombre(nombre, valor("sku") or "")
             if ref and (ref, tono.lower()) in por_ref:
-                (precio, imagen), por_ref_ok = por_ref[(ref, tono.lower())], por_ref_ok + 1
+                (precio, imagen, muestra), por_ref_ok = por_ref[(ref, tono.lower())], por_ref_ok + 1
+        color = None
+        if muestra:
+            if muestra not in colores:
+                colores[muestra] = descargar_color(muestra)
+                if len(colores) % 50 == 0:
+                    print(f"  Colores leídos: {len(colores)}…", flush=True)
+                time.sleep(0.1)
+            color = colores[muestra]
+        hoja.cell(row=fila[0].row, column=col_color, value=color)
         celda = hoja.cell(row=fila[0].row, column=col_precio, value=precio)
         celda.number_format = '"$" #,##0'
         hoja.cell(row=fila[0].row, column=col_imagen, value=imagen)
@@ -168,6 +220,7 @@ def main():
 
     print(f"Con precio por ID VTEX:         {por_id_ok}")
     print(f"Con precio por referencia+tono: {por_ref_ok}")
+    print(f"Tonos con color:                {sum(1 for c in colores.values() if c)}")
     print(f"Sin precio en la tienda:        {len(sin_precio)}")
     for nombre in sin_precio[:25]:
         print(f"   - {nombre}")

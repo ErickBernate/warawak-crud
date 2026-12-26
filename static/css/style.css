@@ -397,6 +397,14 @@ a.boton-editar:hover { background: var(--rosa-hover); }
 .tono-color { width: 36px; height: 36px; border-radius: 50%; display: block; }
 .tono-letra { font-size: .8rem; font-weight: 600; color: var(--ciruela); }
 .tono-nombre { font-size: .8rem; font-weight: 600; }
+/* pincelada: la forma del trazo (pincelada.svg) se pinta con el color del tono */
+.tono-pincelada {
+  position: relative; width: 60px; height: 22px; margin: 8px 0 4px; display: block;
+  -webkit-mask: url("../img/pincelada.svg") center / contain no-repeat;
+  mask: url("../img/pincelada.svg") center / contain no-repeat;
+}
+.tono-agotado .tono-pincelada { opacity: .35; }
+.tono-agotado:has(.tono-pincelada) { background: linear-gradient(to top right, #fff calc(50% - 1px), #6b5a60 50%, #fff calc(50% + 1px)); }
 .tono-agotado .tono-muestra { opacity: .45; }
 .tono-agotado .tono-muestra::after { content: ""; position: absolute; left: -6px; right: -6px; top: 50%; height: 2px; background: #1d1d1f; transform: rotate(-45deg); }
 .tono-agotado .tono-nombre { color: #6b5a60; text-decoration: line-through; }

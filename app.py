@@ -286,6 +286,7 @@ class CatalogoItem(db.Model):
     precio_mayorista = db.Column(db.Integer, nullable=True)
     precio_publico = db.Column(db.Integer, nullable=True)   # precio de la tienda oficial (precios_trendy.py)
     imagen_url = db.Column(db.String(400), nullable=True)   # foto del producto o tono en la tienda oficial
+    color_hex = db.Column(db.String(7), nullable=True)      # color del tono, sacado de la muestra de la tienda
     vtex_id = db.Column(db.Integer, nullable=True)          # ID del producto en la tienda oficial
     cantidad_minima = db.Column(db.String(40), nullable=False, default="")
     actualizado_en = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc))
@@ -435,7 +436,8 @@ def migrar_base():
             conexion.execute(text("ALTER TABLE movimiento_inventario ADD COLUMN costo_unitario INTEGER"))
         if inspector.has_table("catalogo_proveedor"):
             columnas_catalogo = {c["name"] for c in inspector.get_columns("catalogo_proveedor")}
-            for columna, tipo in (("precio_publico", "INTEGER"), ("vtex_id", "INTEGER"), ("imagen_url", "VARCHAR(400)")):
+            for columna, tipo in (("precio_publico", "INTEGER"), ("vtex_id", "INTEGER"), ("imagen_url", "VARCHAR(400)"),
+                                  ("color_hex", "VARCHAR(7)")):
                 if columna not in columnas_catalogo:
                     conexion.execute(text(f"ALTER TABLE catalogo_proveedor ADD COLUMN {columna} {tipo}"))
         if columnas_detalle and "costo_unitario" not in columnas_detalle:
@@ -1622,12 +1624,22 @@ def catalogo_proveedor():
                 continue
             vistos.add(clave)
             db.session.add(CatalogoItem(proveedor=PROVEEDOR_PRINCIPAL, **item))
+        # Los productos que ya tienes y no tienen color toman el del catálogo (misma referencia y tono).
+        colores = {(item["referencia"], item["tono"].lower()): item["color_hex"] for item in productos if item.get("color_hex")}
+        coloreados = 0
+        for producto in Producto.query.filter(Producto.referencia.isnot(None), Producto.color_tono.is_(None)).all():
+            color = colores.get((producto.referencia, (producto.tono or "").lower()))
+            if color and producto.tono:
+                producto.color_tono = color
+                coloreados += 1
         db.session.commit()
         con_precio = sum(1 for item in productos if item.get("precio_publico"))
         mensaje = f"Catálogo actualizado: {len(vistos)} productos de {PROVEEDOR_PRINCIPAL}"
         mensaje += f", {con_precio} con precio público." if con_precio else " (sin precio público: usa precios_trendy.py para agregarlo)."
         if repetidos:
             mensaje += f" Se ignoraron {repetidos} filas repetidas."
+        if coloreados:
+            mensaje += f" {coloreados} productos de tu inventario recibieron el color de su tono."
         flash(mensaje, "success")
         if omitidos:
             flash(f"{len(omitidos)} filas no tenían una referencia reconocible y no se cargaron: "
@@ -1673,7 +1685,8 @@ BORRADOR_ID_RE = re.compile(r"^[0-9a-f]{32}$")
 def catalogo_como_lista():
     return [
         {"referencia": c.referencia, "tono": c.tono, "nombre": c.nombre, "categoria": c.categoria,
-         "precio_mayorista": c.precio_mayorista, "precio_publico": c.precio_publico, "imagen_url": c.imagen_url}
+         "precio_mayorista": c.precio_mayorista, "precio_publico": c.precio_publico, "imagen_url": c.imagen_url,
+         "color_hex": c.color_hex}
         for c in CatalogoItem.query.filter_by(proveedor=PROVEEDOR_PRINCIPAL).all()
     ]
 
@@ -1800,6 +1813,7 @@ def preparar_revision(borrador):
             f["errores"].append("Escribe el nombre del producto.")
         f["categoria"] = base.categoria if base else ""
         f["imagen_url"] = item.imagen_url if item else None
+        f["color_hex"] = item.color_hex if item and tono else None
 
         existente = existentes.get((referencia, _clave_tono(tono))) if referencia else None
         f["existente"] = existente
@@ -2106,7 +2120,7 @@ def guardar_factura(borrador_id, borrador, filas):
             producto = Producto(
                 nombre=f["nombre"][:120], valor=interpretar_valor(str(f["precio"])), descripcion="",
                 referencia=f["referencia"], tono=f["tono"], categoria=f.get("categoria") or "",
-                costo=costo, imagen_url=f.get("imagen_url"), existencias=0, activo=True,
+                costo=costo, imagen_url=f.get("imagen_url"), color_tono=f.get("color_hex"), existencias=0, activo=True,
             )
             db.session.add(producto)
             db.session.flush()
@@ -2118,6 +2132,8 @@ def guardar_factura(borrador_id, borrador, filas):
             producto.costo = costo  # queda el costo de la compra más reciente
             if not producto.imagen and not producto.imagen_url and f.get("imagen_url"):
                 producto.imagen_url = f["imagen_url"]
+            if not producto.color_tono and f.get("color_hex"):
+                producto.color_tono = f["color_hex"]
             actualizados += 1
         saldo = _mover_stock(producto.id, cantidad, "compra", nota, current_user.id,
                              factura_id=factura.id, costo_unitario=costo)
